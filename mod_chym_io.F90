@@ -26,13 +26,15 @@ module mod_chym_io
    public :: chym_rst
    public :: chym_ini
    public :: chym_dispose
+   public :: days_in_month
 
    contains
 
    subroutine chym_dispose
      use netcdf
      implicit none
-     call nio_check(nf90_close(chymout%ncid),__LINE__)
+     if ( outmonth > 0 ) call nio_check(nf90_close(chymout%ncid),__LINE__)
+     outmonth = -1
      call nio_check(nf90_close(chymrst%ncid),__LINE__)
    end subroutine chym_dispose
 
@@ -53,10 +55,14 @@ module mod_chym_io
     integer :: lun
 
     namelist /iniparam/ model_nsteps, efficiency, &
-            nfarm, ifarm, irloss, irmonfac, riverrad, mouthsep, resfill
+            nfarm, ifarm, irloss, irmonfac, riverrad, mouthsep, resfill, &
+            hillslope_k
     namelist /inputparam/ isread, iswrit, nstep, &
             dnres, dnini, dnout, dnstt, dnresv
     namelist /timeparam/ sdate, edate, calendar
+    namelist /metadata/ title, institution, institute_id, contact, &
+            project_id, domain, driving_model_id,                 &
+            driving_experiment_name, experiment_id, references, comment
 
 !-----------------------------------------------------------------------
 !     Read parameters
@@ -98,6 +104,14 @@ module mod_chym_io
       write(error_unit,*) 'CHYM - Error reading timeparam namelist'
       call mpi_abort(mycomm,1,iretval)
     end if
+    ! optional: global attributes of the output files
+    rewind(lun)
+    read(lun, nml=metadata, iostat=iretval)
+    if ( iretval > 0 ) then
+      write(error_unit,*) 'CHYM - Error reading metadata namelist'
+      call mpi_abort(mycomm,1,iretval)
+    end if
+    if ( len_trim(calendar) == 0 ) calendar = 'gregorian'
     jahr1 = sdate/1000000
     chym_year = int(jahr1)   ! advanced on each 1 January (reservoirs)
     jahr2 = (sdate-jahr1*1000000)/10000
@@ -154,17 +168,21 @@ module mod_chym_io
     if (.not. allocated(luse)) allocate(luse(nlc,nbc))
     if (.not. allocated(farm)) allocate(farm(nlc,nbc))
     if (.not. allocated(port)) allocate(port(nlc,nbc))
+    if (.not. allocated(pmean)) allocate(pmean(nlc,nbc))
     if (.not. allocated(wkm1)) allocate(wkm1(nlc,nbc))
     if (.not. allocated(bwet)) allocate(bwet(nlc,nbc))
     if (.not. allocated(h2o)) allocate(h2o(nlc,nbc))
+    if (.not. allocated(hsl)) allocate(hsl(nlc,nbc))
     if (.not. allocated(chym_runoff)) allocate(chym_runoff(nlc,nbc))
     if (.not. allocated(chym_dis)) allocate(chym_dis(nlc,nbc))
     if (.not. allocated(manning)) allocate(manning(lntypes))
 
     port = 0
+    pmean = 0
     wkm1 = 0
     bwet = 0
     h2o = 0
+    hsl = 0
     chym_lsm = 0.0
     chym_runoff = 0.0
     chym_dis = 0.0
@@ -340,114 +358,268 @@ module mod_chym_io
     write(output_unit, *) "CHYM - Total number of river mouths found : ",contat
   end subroutine read_init
 
+  ! The output goes to monthly files PREFIX_YYYYMMDDHH.nc (PREFIX is
+  ! dnout without .nc), opened by chym_out at the first day of each month
   subroutine chym_out_init()
-
-!-----------------------------------------------------------------------
-!     Used module declarations
-!-----------------------------------------------------------------------
-
-    use netcdf
-
     implicit none
+    integer :: n
+    outprefix = dnout
+    n = len_trim(outprefix)
+    if ( n > 3 ) then
+      if ( outprefix(n-2:n) == '.nc' ) outprefix = outprefix(1:n-3)
+    end if
+    outmonth = -1
+    chymout%nrec = 0
+  end subroutine chym_out_init
 
-!-----------------------------------------------------------------------
-!     Local variable declarations
-!-----------------------------------------------------------------------
+  subroutine chym_out_create(iyear, imon, iday)
+    use netcdf
+    implicit none
+    integer, intent(in) :: iyear, imon, iday
+    character(len=512) :: fname
+    character(len=64) :: str
+    logical :: regular
+    integer :: id(5), v(12), chunks(3)
 
-    character(len=100) :: str
-
-!-----------------------------------------------------------------------
-!     Create netCDF file
-!-----------------------------------------------------------------------
-
-    if (.not. allocated(chymout%dimid)) allocate(chymout%dimid(3))
-    if (.not. allocated(chymout%varid)) allocate(chymout%varid(5))
-
-    call nio_check(nf90_create(trim(dnout), nf90_clobber, &
+    if ( outmonth > 0 ) call nio_check(nf90_close(chymout%ncid),__LINE__)
+    write(fname,'(a,"_",i4.4,i2.2,i2.2,"00.nc")') trim(outprefix), &
+          iyear, imon, iday
+    write(output_unit,'(1x,a)') 'CHYM - Creating output file '//trim(fname)
+    call nio_check(nf90_create(trim(fname), nf90_netcdf4, &
                                chymout%ncid),__LINE__)
+    ! dimensions: 1 lon, 2 lat, 3 time, 4 bnds, 5 nv (4 corners)
+    ! variables: 1 lon, 2 lat, 3 time, 4 dis, 5 ro, 6 dis_sea, 7 outlet,
+    !            8 time_bnds, 9 lon_bnds, 10 lat_bnds, 11 areacella,
+    !            12 upstream_area
+    call nio_check(nf90_def_dim(chymout%ncid, 'lon', nlc, id(1)),__LINE__)
+    call nio_check(nf90_def_dim(chymout%ncid, 'lat', nbc, id(2)),__LINE__)
+    call nio_check(nf90_def_dim(chymout%ncid, 'time', nf90_unlimited, &
+                                id(3)),__LINE__)
+    call nio_check(nf90_def_dim(chymout%ncid, 'bnds', 2, id(4)),__LINE__)
+    call nio_check(nf90_def_dim(chymout%ncid, 'nv', 4, id(5)),__LINE__)
 
-!-----------------------------------------------------------------------
-!     Define dimensions
-!-----------------------------------------------------------------------
+    ! A regular latitude-longitude grid has 1-D coordinates, as in
+    ! CORDEX; any other grid has 2-D latitude and longitude.
+    regular = all(abs(chym_lon - spread(chym_lon(:,1),2,nbc)) < 1.e-5) .and. &
+              all(abs(chym_lat - spread(chym_lat(1,:),1,nlc)) < 1.e-5)
+    if ( regular ) then
+      call nio_check(nf90_def_var(chymout%ncid, 'lon', nf90_double, &
+                     id(1), v(1)),__LINE__)
+      call nio_check(nf90_def_var(chymout%ncid, 'lon_bnds', nf90_double, &
+                     [id(4), id(1)], v(9)),__LINE__)
+      call nio_check(nf90_def_var(chymout%ncid, 'lat', nf90_double, &
+                     id(2), v(2)),__LINE__)
+      call nio_check(nf90_def_var(chymout%ncid, 'lat_bnds', nf90_double, &
+                     [id(4), id(2)], v(10)),__LINE__)
+      call nio_check(nf90_put_att(chymout%ncid, v(1), 'axis', 'X'),__LINE__)
+      call nio_check(nf90_put_att(chymout%ncid, v(2), 'axis', 'Y'),__LINE__)
+    else
+      call nio_check(nf90_def_var(chymout%ncid, 'lon', nf90_real, &
+                     id(1:2), v(1)),__LINE__)
+      call nio_check(nf90_def_var(chymout%ncid, 'lon_bnds', nf90_real, &
+                     [id(5), id(1:2)], v(9)),__LINE__)
+      call nio_check(nf90_def_var(chymout%ncid, 'lat', nf90_real, &
+                     id(1:2), v(2)),__LINE__)
+      call nio_check(nf90_def_var(chymout%ncid, 'lat_bnds', nf90_real, &
+                     [id(5), id(1:2)], v(10)),__LINE__)
+    end if
+    call text(v(1), 'standard_name', 'longitude')
+    call text(v(1), 'long_name', 'longitude')
+    call text(v(1), 'units', 'degrees_east')
+    call text(v(1), 'bounds', 'lon_bnds')
+    call text(v(2), 'standard_name', 'latitude')
+    call text(v(2), 'long_name', 'latitude')
+    call text(v(2), 'units', 'degrees_north')
+    call text(v(2), 'bounds', 'lat_bnds')
 
-    call nio_check(nf90_def_dim(chymout%ncid, 'lon',                  &
-                                nlc, chymout%dimid(1)),__LINE__)
-    call nio_check(nf90_def_dim(chymout%ncid, 'lat',                  &
-                                nbc, chymout%dimid(2)),__LINE__)
-    call nio_check(nf90_def_dim(chymout%ncid, 'time',                 &
-                                nf90_unlimited, chymout%dimid(3)),__LINE__)
+    call nio_check(nf90_def_var(chymout%ncid, 'time', nf90_double, &
+                   id(3), v(3)),__LINE__)
+    write(str,'("days since ",i4.4,"-",i2.2,"-",i2.2," 00:00:00")') &
+          iyear, imon, iday
+    call text(v(3), 'standard_name', 'time')
+    call text(v(3), 'long_name', 'time')
+    call text(v(3), 'units', str)
+    call text(v(3), 'calendar', calendar)
+    call text(v(3), 'axis', 'T')
+    call text(v(3), 'bounds', 'time_bnds')
+    call nio_check(nf90_def_var(chymout%ncid, 'time_bnds', nf90_double, &
+                   [id(4), id(3)], v(8)),__LINE__)
 
-!-----------------------------------------------------------------------
-!     Define dimension variables
-!-----------------------------------------------------------------------
+    chunks = [ max(nlc/5,1), max(nbc/5,1), 1 ]
+    call field(4, 'dis', 'water_volume_transport_in_river_channel', &
+               'River Discharge', 'm3 s-1', 'time: mean')
+    call text(v(4), 'comment', 'Discharge leaving the cell, daily '// &
+              'mean; missing outside the river network')
+    call field(5, 'ro', ' ', 'Runoff from the coupled land surface', &
+               'm s-1', 'time: mean')
+    call field(6, 'dis_sea', &
+               'water_volume_transport_into_sea_water_from_rivers', &
+               'River discharge into the sea at the outlets', 'm3 s-1', &
+               'time: mean')
+    call text(v(6), 'comment', 'Includes the prescribed discharges; '// &
+              'zero elsewhere')
 
-    call nio_check(nf90_def_var(chymout%ncid, 'lon', nf90_real,       &
-                     chymout%dimid(1:2), chymout%varid(1)),__LINE__)
-    call nio_check(nf90_put_att(chymout%ncid, chymout%varid(1),       &
-                     'long_name', 'Longitude'),__LINE__)
-    call nio_check(nf90_put_att(chymout%ncid, chymout%varid(1),       &
-                     'units', 'degrees_east'),__LINE__)
-
-    call nio_check(nf90_def_var(chymout%ncid, 'lat', nf90_real,       &
-                     chymout%dimid(1:2), chymout%varid(2)),__LINE__)
-    call nio_check(nf90_put_att(chymout%ncid, chymout%varid(2),       &
-                     'long_name', 'Latitude'),__LINE__)
-    call nio_check(nf90_put_att(chymout%ncid, chymout%varid(2),       &
-                     'units', 'degrees_north'),__LINE__)
-
-    call nio_check(nf90_def_var(chymout%ncid, 'time', nf90_int,       &
-                     chymout%dimid(3), chymout%varid(3)),__LINE__)
-    call nio_check(nf90_put_att(chymout%ncid, chymout%varid(3),       &
-                     'long_name', 'Time'),__LINE__)
-    write(str,fmt='("days since ",I4,"-",I2.2,"-",I2.2," 00:00:00")') &
-           jahr1, jahr2, jahr3
-    call nio_check(nf90_put_att(chymout%ncid, chymout%varid(3),       &
-                     'units', str),__LINE__)
-
-!-----------------------------------------------------------------------
-!     Define variables
-!-----------------------------------------------------------------------
-
-    call nio_check(nf90_def_var(chymout%ncid, 'dis', nf90_real,       &
-                     chymout%dimid, chymout%varid(4)),__LINE__)
-    call nio_check(nf90_put_att(chymout%ncid, chymout%varid(4),       &
-                     'long_name', 'River Discharge'),__LINE__)
-    call nio_check(nf90_put_att(chymout%ncid, chymout%varid(4),       &
-                     'missing_value', 1.0e20),__LINE__)
-    call nio_check(nf90_put_att(chymout%ncid, chymout%varid(4),       &
-                     'coordinates', 'lat lon'),__LINE__)
-    call nio_check(nf90_def_var(chymout%ncid, 'ro', nf90_real,        &
-                     chymout%dimid, chymout%varid(5)),__LINE__)
-    call nio_check(nf90_put_att(chymout%ncid, chymout%varid(5),       &
-                     'long_name', 'Atmosphere Runoff'),__LINE__)
-    call nio_check(nf90_put_att(chymout%ncid, chymout%varid(5),       &
-                     'missing_value', 1.0e20),__LINE__)
-    call nio_check(nf90_put_att(chymout%ncid, chymout%varid(5),       &
-                     'coordinates', 'lat lon'),__LINE__)
-
-!-----------------------------------------------------------------------
-!     Exit define mode
-!-----------------------------------------------------------------------
-
+    call nio_check(nf90_def_var(chymout%ncid, 'outlet', nf90_float, &
+                   id(1:2), v(7)),__LINE__)
+    call text(v(7), 'long_name', 'River outlet weight (sum of the '// &
+              'mean discharge of the aggregated mouths)')
+    call text(v(7), 'units', 'm3 s-1')
+    call nio_check(nf90_put_att(chymout%ncid, v(7), 'mouth_separation_km', &
+                   mouthsep),__LINE__)
+    call nio_check(nf90_def_var(chymout%ncid, 'areacella', nf90_float, &
+                   id(1:2), v(11)),__LINE__)
+    call text(v(11), 'standard_name', 'cell_area')
+    call text(v(11), 'long_name', 'Grid-Cell Area')
+    call text(v(11), 'units', 'm2')
+    call nio_check(nf90_def_var(chymout%ncid, 'upstream_area', nf90_float, &
+                   id(1:2), v(12)),__LINE__)
+    call nio_check(nf90_def_var_fill(chymout%ncid, v(12), 0, fillvalue), &
+                   __LINE__)
+    call text(v(12), 'long_name', 'Area drained at the cell outlet, '// &
+              'the cell included')
+    call text(v(12), 'units', 'km2')
+    if ( .not. regular ) then
+      call text(v(4), 'coordinates', 'lat lon')
+      call text(v(5), 'coordinates', 'lat lon')
+      call text(v(6), 'coordinates', 'lat lon')
+      call text(v(7), 'coordinates', 'lat lon')
+      call text(v(11), 'coordinates', 'lat lon')
+      call text(v(12), 'coordinates', 'lat lon')
+    end if
+    call global_attributes(chymout%ncid)
     call nio_check(nf90_enddef(chymout%ncid),__LINE__)
 
-!-----------------------------------------------------------------------
-!     Fill coordinate variables
-!-----------------------------------------------------------------------
-
-    call nio_check(nf90_put_var(chymout%ncid, &
-                           chymout%varid(1), chym_lon),__LINE__)
-    call nio_check(nf90_put_var(chymout%ncid, &
-                           chymout%varid(2), chym_lat),__LINE__)
-
-!-----------------------------------------------------------------------
-!     Sync file
-!-----------------------------------------------------------------------
-
+    if ( regular ) then
+      call nio_check(nf90_put_var(chymout%ncid, v(1), &
+                     anint(dble(chym_lon(:,1))*1.0D5)*1.0D-5),__LINE__)
+      call nio_check(nf90_put_var(chymout%ncid, v(2), &
+                     anint(dble(chym_lat(1,:))*1.0D5)*1.0D-5),__LINE__)
+      ! cell edges from the four corners, whatever their order
+      call nio_check(nf90_put_var(chymout%ncid, v(9),                 &
+                     anint(1.0D5*reshape([minval(corner_lon(:,:,1),1), &
+                                          maxval(corner_lon(:,:,1),1)],&
+                           [2,nlc], order=[2,1]))*1.0D-5),__LINE__)
+      call nio_check(nf90_put_var(chymout%ncid, v(10),                &
+                     anint(1.0D5*reshape([minval(corner_lat(:,1,:),1), &
+                                          maxval(corner_lat(:,1,:),1)],&
+                           [2,nbc], order=[2,1]))*1.0D-5),__LINE__)
+    else
+      call nio_check(nf90_put_var(chymout%ncid, v(1), chym_lon),__LINE__)
+      call nio_check(nf90_put_var(chymout%ncid, v(2), chym_lat),__LINE__)
+      call nio_check(nf90_put_var(chymout%ncid, v(9), corner_lon),__LINE__)
+      call nio_check(nf90_put_var(chymout%ncid, v(10), corner_lat),__LINE__)
+    end if
+    call nio_check(nf90_put_var(chymout%ncid, v(7), chym_lsm),__LINE__)
+    call nio_check(nf90_put_var(chymout%ncid, v(11), &
+                   chym_area*1.0e6),__LINE__)
+    call nio_check(nf90_put_var(chymout%ncid, v(12), &
+                   merge(chym_drai+chym_area, fillvalue, chym_mask == 2)), &
+                   __LINE__)
     call nio_check(nf90_sync(chymout%ncid),__LINE__)
-    chymout%nrec = 0
 
-  end subroutine chym_out_init
+    if ( allocated(chymout%varid) ) deallocate(chymout%varid)
+    allocate(chymout%varid(12))
+    chymout%varid = v
+    chymout%nrec = 0
+    outyear = iyear
+    outmonth = imon
+    outday0 = iday
+
+    contains
+
+      subroutine text(varid, name, value)
+        integer, intent(in) :: varid
+        character(len=*), intent(in) :: name, value
+        if ( len_trim(value) > 0 ) &
+          call nio_check(nf90_put_att(chymout%ncid, varid, name, &
+                         trim(value)),__LINE__)
+      end subroutine text
+
+      subroutine field(k, name, stdname, lname, units, cmethods)
+        integer, intent(in) :: k
+        character(len=*), intent(in) :: name, stdname, lname, units, cmethods
+        call nio_check(nf90_def_var(chymout%ncid, name, nf90_float, &
+                       id(1:3), v(k)),__LINE__)
+        call nio_check(nf90_def_var_deflate(chymout%ncid, v(k), 1, 1, 1), &
+                       __LINE__)
+        call nio_check(nf90_def_var_chunking(chymout%ncid, v(k), &
+                       nf90_chunked, chunks),__LINE__)
+        call nio_check(nf90_def_var_fill(chymout%ncid, v(k), 0, fillvalue), &
+                       __LINE__)
+        call text(v(k), 'standard_name', stdname)
+        call text(v(k), 'long_name', lname)
+        call text(v(k), 'units', units)
+        call nio_check(nf90_put_att(chymout%ncid, v(k), 'missing_value', &
+                       fillvalue),__LINE__)
+        call text(v(k), 'cell_methods', cmethods)
+      end subroutine field
+
+  end subroutine chym_out_create
+
+  ! Global attributes of the output files, in the style of CORDEX
+  subroutine global_attributes(ncid)
+    use netcdf
+    implicit none
+    integer, intent(in) :: ncid
+    character(len=8) :: d
+    character(len=10) :: t
+    character(len=5) :: z
+    character(len=32) :: now
+    call date_and_time(d, t, z)
+    write(now,'(a,"-",a,"-",a,"T",a,":",a,":",a,a)') d(1:4), d(5:6), &
+          d(7:8), t(1:2), t(3:4), t(5:6), z(1:3)//':'//z(4:5)
+    call put_text('Conventions', 'CF-1.8')
+    call put_text('title', title)
+    call put_text('institution', institution)
+    call put_text('institute_id', institute_id)
+    call put_text('contact', contact)
+    call put_text('project_id', project_id)
+    call put_text('CORDEX_domain', domain)
+    call put_text('driving_model_id', driving_model_id)
+    call put_text('driving_experiment_name', driving_experiment_name)
+    call put_text('experiment_id', experiment_id)
+    call put_text('model_id', 'CHyM')
+    call put_text('source', 'CHyM river routing model coupled in RegESM')
+    call put_text('references', references)
+    call put_text('comment', comment)
+    call put_text('frequency', 'day')
+    call put_text('product', 'output')
+    call put_text('creation_date', now)
+    call put_text('static_file', dnstt)
+    call put_text('reservoir_table', dnresv)
+    call nio_check(nf90_put_att(ncid, nf90_global, &
+                   'routing_steps_per_day', model_nsteps),__LINE__)
+    call nio_check(nf90_put_att(ncid, nf90_global, &
+                   'hillslope_k_days', hillslope_k),__LINE__)
+    call nio_check(nf90_put_att(ncid, nf90_global, &
+                   'output_every_days', iswrit),__LINE__)
+    call put_text('history', trim(now)//' created by CHyM (RegESM)')
+    contains
+      subroutine put_text(name, value)
+        character(len=*), intent(in) :: name, value
+        if ( len_trim(value) > 0 ) &
+          call nio_check(nf90_put_att(ncid, nf90_global, name, &
+                         trim(value)),__LINE__)
+      end subroutine put_text
+  end subroutine global_attributes
+
+  ! Days in a month of the model calendar
+  integer function days_in_month(y, m) result(n)
+    implicit none
+    integer, intent(in) :: y, m
+    integer, parameter :: mdays(12) = &
+      [ 31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31 ]
+    select case (trim(calendar))
+      case ('360_day', '360')
+        n = 30
+      case ('noleap', 'no_leap', '365_day', '365')
+        n = mdays(m)
+      case default
+        n = mdays(m)
+        if ( m == 2 .and. (mod(y,400) == 0 .or. &
+             (mod(y,4) == 0 .and. mod(y,100) /= 0)) ) n = 29
+    end select
+  end function days_in_month
 
   subroutine chym_rst_init()
 
@@ -470,7 +642,7 @@ module mod_chym_io
 !-----------------------------------------------------------------------
 
     if (.not. allocated(chymrst%dimid)) allocate(chymrst%dimid(3))
-    if (.not. allocated(chymrst%varid)) allocate(chymrst%varid(6))
+    if (.not. allocated(chymrst%varid)) allocate(chymrst%varid(7))
 
     call nio_check(nf90_create(trim(dnres), nf90_clobber, &
                                chymrst%ncid),__LINE__)
@@ -542,6 +714,14 @@ module mod_chym_io
                      'missing_value', 1.0e20),__LINE__)
     call nio_check(nf90_put_att(chymrst%ncid, chymrst%varid(6),       &
                      'coordinates', 'lat lon'),__LINE__)
+    call nio_check(nf90_def_var(chymrst%ncid, 'hsl', nf90_real,       &
+                     chymrst%dimid, chymrst%varid(7)),__LINE__)
+    call nio_check(nf90_put_att(chymrst%ncid, chymrst%varid(7),       &
+                     'long_name', 'Water in the hillslope store'),__LINE__)
+    call nio_check(nf90_put_att(chymrst%ncid, chymrst%varid(7),       &
+                     'units', 'm3'),__LINE__)
+    call nio_check(nf90_put_att(chymrst%ncid, chymrst%varid(7),       &
+                     'coordinates', 'lat lon'),__LINE__)
 
 !-----------------------------------------------------------------------
 !     Exit define mode
@@ -567,49 +747,35 @@ module mod_chym_io
 
   end subroutine chym_rst_init
 
-  subroutine chym_out(istep)
-
-!-----------------------------------------------------------------------
-!     Used module declarations
-!-----------------------------------------------------------------------
-
+  ! Write the daily mean fields of the day iyear-imon-iday, opening a
+  ! new monthly file when the month changes
+  subroutine chym_out(iyear, imon, iday)
     use netcdf
-
     implicit none
+    integer, intent(in) :: iyear, imon, iday
+    integer :: ilen
+    double precision :: tb(2)
+    real, allocatable :: w(:,:)
 
-!-----------------------------------------------------------------------
-!     Imported variable declarations
-!-----------------------------------------------------------------------
-
-    integer, intent(in) :: istep
-
-!-----------------------------------------------------------------------
-!     Local variable declarations
-!-----------------------------------------------------------------------
-
-    integer :: ilen, start(4), count(4)
-
-!-----------------------------------------------------------------------
-!     Write data to file
-!-----------------------------------------------------------------------
-
+    if ( imon /= outmonth .or. iyear /= outyear ) &
+      call chym_out_create(iyear, imon, iday)
     ilen = chymout%nrec + 1
-    start = (/ ilen, 1, 1, 1 /)
-    count = (/ 1, 1, 1, 1 /)
-    call nio_check(nf90_put_var(chymout%ncid, chymout%varid(3),       &
-                    (/ istep-1 /), start, count),__LINE__)
-
-    start = (/ 1, 1, ilen, 1 /)
-    count = (/ nlc, nbc, 1, 1 /)
-    call nio_check(nf90_put_var(chymout%ncid, chymout%varid(4),       &
-                     port, start, count),__LINE__)
-    call nio_check(nf90_put_var(chymout%ncid, chymout%varid(5),       &
-                     chym_runoff, start, count),__LINE__)
-
-!-----------------------------------------------------------------------
-!     Sync file
-!-----------------------------------------------------------------------
-
+    ! day within the file: time at noon, bounds at the two midnights
+    tb = [ dble(iday-outday0), dble(iday-outday0+1) ]
+    call nio_check(nf90_put_var(chymout%ncid, chymout%varid(3), &
+                   [0.5D0*(tb(1)+tb(2))], [ilen], [1]),__LINE__)
+    call nio_check(nf90_put_var(chymout%ncid, chymout%varid(8), &
+                   tb, [1,ilen], [2,1]),__LINE__)
+    allocate(w(nlc,nbc))
+    w = merge(pmean, fillvalue, chym_mask == 2)
+    call nio_check(nf90_put_var(chymout%ncid, chymout%varid(4), w, &
+                   [1,1,ilen], [nlc,nbc,1]),__LINE__)
+    w = merge(chym_runoff, fillvalue, chym_mask == 2)
+    call nio_check(nf90_put_var(chymout%ncid, chymout%varid(5), w, &
+                   [1,1,ilen], [nlc,nbc,1]),__LINE__)
+    call nio_check(nf90_put_var(chymout%ncid, chymout%varid(6), chym_dis, &
+                   [1,1,ilen], [nlc,nbc,1]),__LINE__)
+    deallocate(w)
     call nio_check(nf90_sync(chymout%ncid),__LINE__)
     chymout%nrec = ilen
   end subroutine chym_out
@@ -654,6 +820,8 @@ module mod_chym_io
                        h2o, start, count),__LINE__)
     call nio_check(nf90_put_var(chymrst%ncid, chymrst%varid(6),  &
                        chym_runoff, start, count),__LINE__)
+    call nio_check(nf90_put_var(chymrst%ncid, chymrst%varid(7),  &
+                       hsl, start, count),__LINE__)
 
 !-----------------------------------------------------------------------
 !     Sync file
@@ -713,6 +881,16 @@ module mod_chym_io
                              maxval(port)
     write(output_unit,fmt='(1x,A,F16.2)')"CHYM - H2o max value      : ", &
                              maxval(h2o)
+
+    ! hillslope store: absent in the restart files of older versions
+    hsl = 0.0
+    if ( nf90_inq_varid(ncid, 'hsl', varid) == nf90_noerr ) then
+      call nio_check(nf90_get_var(ncid, varid, hsl,                   &
+                         start=start, count=count),__LINE__)
+    else if ( hillslope_k > 0.0 ) then
+      write(output_unit, *) 'CHYM - WARNING: no hillslope store in '// &
+          'the restart file: it starts empty'
+    end if
 
     ncstat = nf90_inq_varid(ncid, 'rno', varid)
     if ( ncstat == nf90_noerr ) then

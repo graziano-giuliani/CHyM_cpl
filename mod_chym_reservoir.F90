@@ -41,6 +41,7 @@ module mod_chym_reservoir
     real(8) :: imean = 0.0d0         ! running mean inflow (m3/s)
     real(8) :: iprev = 0.0d0         ! inflow over the last step (m3/s)
     real(8) :: kfac = 1.0d0          ! Hanasaki release coefficient
+    logical :: restored = .false.    ! state read from the restart file
     real(8) :: release = 0.0d0       ! release for the current step (m3/s)
     ! accumulated over one input step, on the rank owning the dam cell
     real(8) :: vin = 0.0d0, vout = 0.0d0, vloss = 0.0d0, store = 0.0d0
@@ -61,6 +62,9 @@ module mod_chym_reservoir
 
   public :: res_init, res_fill, res_active, res_outflow, res_update
   public :: res_daily, res_report, res_start
+  public :: res_rst_def, res_rst_put, res_rst_read
+  ! restart variables of the reservoir state (-1: none)
+  integer, public :: res_rst_vid(6) = -1
 
   contains
 
@@ -194,6 +198,7 @@ module mod_chym_reservoir
     do k = 1, nres
       if ( res(k)%ic < 0 ) cycle
       res(k)%store = real(h(res(k)%ic,res(k)%jc),8)
+      if ( res(k)%restored ) cycle      ! k and release from the restart
       res(k)%kfac = res(k)%store / (alpha*res(k)%cap)
       c = res(k)%cap / (res(k)%imean*yrsec)
       w = min((c/0.5d0)**2, 1.0d0)
@@ -321,5 +326,127 @@ module mod_chym_reservoir
         cos(la1*d2r)*cos(la2*d2r)*sin((lo2-lo1)*d2r/2)**2
     gcdist = 2.0d0*6371.0d0*asin(sqrt(min(a,1.0d0)))
   end function gcdist
+
+  ! Release rule state in the restart file (one record per restart record):
+  ! running mean inflow, last inflow, release coefficient and release of
+  ! every placed dam, with its cell. The file is open (chym_rst_init).
+  subroutine res_rst_def(ncid, tdim, vid)
+    use netcdf
+    implicit none
+    integer, intent(in) :: ncid, tdim
+    integer, intent(out) :: vid(6)
+    integer :: did, n, k
+    integer, allocatable :: cell(:,:)
+    n = count(res(:)%ic >= 0)
+    vid = -1
+    if ( n == 0 ) return
+    allocate(cell(n,2))
+    n = 0
+    do k = 1, nres
+      if ( res(k)%ic < 0 ) cycle
+      n = n + 1
+      cell(n,:) = [ res(k)%ic, res(k)%jc ]
+    end do
+    call rck(nf90_redef(ncid))
+    call rck(nf90_def_dim(ncid, 'reservoir', n, did))
+    call rck(nf90_def_var(ncid, 'res_i', nf90_int, did, vid(1)))
+    call rck(nf90_def_var(ncid, 'res_j', nf90_int, did, vid(2)))
+    call rck(nf90_def_var(ncid, 'res_imean', nf90_double, [did,tdim], vid(3)))
+    call rck(nf90_put_att(ncid, vid(3), 'long_name', 'running mean inflow'))
+    call rck(nf90_put_att(ncid, vid(3), 'units', 'm3 s-1'))
+    call rck(nf90_def_var(ncid, 'res_iprev', nf90_double, [did,tdim], vid(4)))
+    call rck(nf90_put_att(ncid, vid(4), 'long_name', 'inflow of the last day'))
+    call rck(nf90_put_att(ncid, vid(4), 'units', 'm3 s-1'))
+    call rck(nf90_def_var(ncid, 'res_kfac', nf90_double, [did,tdim], vid(5)))
+    call rck(nf90_put_att(ncid, vid(5), 'long_name', &
+             'release coefficient of Hanasaki et al. (2006)'))
+    call rck(nf90_def_var(ncid, 'res_release', nf90_double, [did,tdim], vid(6)))
+    call rck(nf90_put_att(ncid, vid(6), 'long_name', 'release of the next day'))
+    call rck(nf90_put_att(ncid, vid(6), 'units', 'm3 s-1'))
+    call rck(nf90_enddef(ncid))
+    call rck(nf90_put_var(ncid, vid(1), cell(:,1)))
+    call rck(nf90_put_var(ncid, vid(2), cell(:,2)))
+  end subroutine res_rst_def
+
+  subroutine res_rst_put(ncid, vid, irec)
+    use netcdf
+    implicit none
+    integer, intent(in) :: ncid, vid(6), irec
+    real(8), allocatable :: st(:,:)
+    integer :: k, n
+    if ( vid(1) < 0 ) return
+    allocate(st(count(res(:)%ic >= 0),4))
+    n = 0
+    do k = 1, nres
+      if ( res(k)%ic < 0 ) cycle
+      n = n + 1
+      st(n,:) = [ res(k)%imean, res(k)%iprev, res(k)%kfac, res(k)%release ]
+    end do
+    do k = 1, 4
+      call rck(nf90_put_var(ncid, vid(2+k), st(:,k), [1,irec], [n,1]))
+    end do
+  end subroutine res_rst_put
+
+  ! Restore the release rule state from the last record of the restart
+  ! file, matching the dams by their cell; call after res_init. Dams not
+  ! found keep the values of the table, and res_start sets their k and
+  ! release from the storage.
+  subroutine res_rst_read(fname)
+    use netcdf
+    implicit none
+    character(len=*), intent(in) :: fname
+    integer :: ncid, did, vid, n, nt, k, m, ifound, ngot
+    integer, allocatable :: ci(:), cj(:)
+    real(8), allocatable :: st(:,:)
+    character(len=11), parameter :: names(4) = &
+      [ 'res_imean  ', 'res_iprev  ', 'res_kfac   ', 'res_release' ]
+    if ( nres == 0 ) return
+    ngot = 0
+    call rck(nf90_open(fname, nf90_nowrite, ncid))
+    if ( nf90_inq_dimid(ncid, 'reservoir', did) == nf90_noerr ) then
+      call rck(nf90_inquire_dimension(ncid, did, len=n))
+      call rck(nf90_inq_dimid(ncid, 'time', did))
+      call rck(nf90_inquire_dimension(ncid, did, len=nt))
+      allocate(ci(n), cj(n), st(n,4))
+      call rck(nf90_inq_varid(ncid, 'res_i', vid))
+      call rck(nf90_get_var(ncid, vid, ci))
+      call rck(nf90_inq_varid(ncid, 'res_j', vid))
+      call rck(nf90_get_var(ncid, vid, cj))
+      do m = 1, 4
+        call rck(nf90_inq_varid(ncid, trim(names(m)), vid))
+        call rck(nf90_get_var(ncid, vid, st(:,m), [1,nt], [n,1]))
+      end do
+      do k = 1, nres
+        if ( res(k)%ic < 0 ) cycle
+        ifound = 0
+        do m = 1, n
+          if ( ci(m) == res(k)%ic .and. cj(m) == res(k)%jc ) ifound = m
+        end do
+        if ( ifound > 0 ) then
+          res(k)%imean = st(ifound,1)
+          res(k)%iprev = st(ifound,2)
+          res(k)%kfac = st(ifound,3)
+          res(k)%release = st(ifound,4)
+          res(k)%restored = .true.
+          ngot = ngot + 1
+        end if
+      end do
+    end if
+    call rck(nf90_close(ncid))
+    write(output_unit,'(1x,a,i4,a,i4,a)') &
+      'CHYM - Reservoir state restored for', ngot, ' of', &
+      count(res(:)%ic >= 0), ' dams'
+  end subroutine res_rst_read
+
+  subroutine rck(status)
+    use netcdf
+    implicit none
+    integer, intent(in) :: status
+    if ( status /= nf90_noerr ) then
+      write(output_unit,*) 'CHYM - reservoir restart: ', &
+        trim(nf90_strerror(status))
+      error stop 'CHYM - reservoir restart error'
+    end if
+  end subroutine rck
 
 end module mod_chym_reservoir

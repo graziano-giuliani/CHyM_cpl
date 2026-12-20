@@ -104,6 +104,7 @@ module mod_chym_iface
         if ( resadd > 0.0d0 ) write(output_unit,'(1x,a,f10.3,a)') &
           'CHYM - Reservoirs initially filled with ', resadd*1.0d-9, &
           ' km3 (not counted in the budget)'
+        if ( isread == 1 ) call res_rst_read(trim(dnini))
         call res_start(h2o)
       end if
 
@@ -115,6 +116,9 @@ module mod_chym_iface
       if (iswrit /= 0) then
         call chym_out_init()
         call chym_rst_init()
+        ! the state of the release rule of the dams
+        if ( nres > 0 ) call res_rst_def(chymrst%ncid, chymrst%dimid(3), &
+                                         res_rst_vid)
       end if
 
     end subroutine chym_init
@@ -141,20 +145,35 @@ module mod_chym_iface
 !       Run the model
 !-----------------------------------------------------------------------
 
-    subroutine chym_run(istart, iend, imon, iday)
+    subroutine chym_run(istart, iend, imon, iday, iyear)
       implicit none
       integer, intent(in) :: istart
       integer, intent(in) :: iend
       integer, intent(in) :: imon , iday
+      ! Year of the first day, from the driver clock (optional: without
+      ! it the year starts from sdate and advances on each 1 January)
+      integer, intent(in), optional :: iyear
 
-      integer :: istep
+      integer :: istep, y, m, d
 
 !-----------------------------------------------------------------------
 !     Run the model
 !-----------------------------------------------------------------------
 
       write(output_unit, *) 'CHYM - Time integration step'
+      if ( present(iyear) ) then
+        chym_year = iyear
+        year_from_driver = .true.
+      end if
+      y = chym_year
+      m = imon
+      d = iday
       do istep = istart, iend
+        ! date of this day, when the call spans more than one day
+        if ( istep > istart ) then
+          call next_day(y, m, d)
+          if ( year_from_driver ) chym_year = y
+        end if
 
 !-----------------------------------------------------------------------
 !       Get input
@@ -167,12 +186,15 @@ module mod_chym_iface
         end if
 #endif
 
-        call chymmodel(chym_runoff, chym_dis, imon, iday)
+        call chymmodel(chym_runoff, chym_dis, m, d)
+        y = chym_year
 
         if (iswrit /= 0) then
           if (mod(istep,iswrit) == 0) then
             call chym_rst(istep)
-            call chym_out(istep)
+            if ( nres > 0 ) call res_rst_put(chymrst%ncid, res_rst_vid, &
+                                             chymrst%nrec)
+            call chym_out(y, m, d)
             write(output_unit,fmt='(1x,A,I8)') &
                     'CHYM - Out and restart data are written', istep
           end if
@@ -180,6 +202,21 @@ module mod_chym_iface
       end do
       write(output_unit, *) 'CHYM - Time integration done!!!'
     end subroutine chym_run
+
+    ! Next day in the model calendar (namelist timeparam calendar)
+    subroutine next_day(y, m, d)
+      implicit none
+      integer, intent(inout) :: y, m, d
+      d = d + 1
+      if ( d > days_in_month(y, m) ) then
+        d = 1
+        m = m + 1
+        if ( m > 12 ) then
+          m = 1
+          y = y + 1
+        end if
+      end if
+    end subroutine next_day
 
 !-----------------------------------------------------------------------
 !   Model finalize

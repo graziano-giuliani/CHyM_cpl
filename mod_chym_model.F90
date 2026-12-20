@@ -35,7 +35,7 @@ module mod_chym_model
 !-----------------------------------------------------------------------
 
       integer :: i, j, ii, jj, imin, ilnd, idir
-      real :: dm, area, deltat, h2oload, irtmp, hmin
+      real :: dm, area, deltat, h2oload, irtmp, hmin, hfac
       ! Daily water budget (m^3), double precision accumulators
       real(8) :: qin, qsea, qout, qsink, qirr, qmin, store0, store1
       integer, save :: lastmon = -1, lastday = -1, lunres = 0
@@ -51,6 +51,10 @@ module mod_chym_model
       end where
 
       deltat = 86400.0/real(model_nsteps)
+      ! fraction of the hillslope store released in a step (exact for a
+      ! linear store)
+      hfac = 1.0
+      if ( hillslope_k > 0.0 ) hfac = 1.0 - exp(-deltat/(hillslope_k*86400.0))
       daysec = real(deltat,8)*real(model_nsteps,8)
       ! Storage floor (m^3): zero, as in CHyM-roff. Must be set: it was
       ! left uninitialised when minh2o was removed.
@@ -64,12 +68,13 @@ module mod_chym_model
       qres = 0.0d0
       store0 = routed_storage( )
       ! Model year, for reservoirs coming into operation during the run
-      if ( imon == 1 .and. iday == 1 .and. &
+      if ( .not. year_from_driver .and. imon == 1 .and. iday == 1 .and. &
            .not. (lastmon == 1 .and. lastday == 1) .and. lastmon > 0 ) &
         chym_year = chym_year + 1
       lastmon = imon
       lastday = iday
 
+      pmean(:,:) = 0.0
       do imin = 1, model_nsteps
         wkm1(:,:) = 0.0
         do j = 2, chym_nlat-1
@@ -123,8 +128,14 @@ module mod_chym_model
                  write(error_unit,fmt='(A,F8.2)') &
                          "CHYM - *WARNING VERY BIG H2O RELOAD* : ", h2oload
                endif
-               h2o(i,j) = h2o(i,j) + wkm1(i,j) + h2oload
                qin = qin + h2oload
+               if ( hillslope_k > 0.0 ) then
+                 ! The runoff goes through the hillslope store first
+                 hsl(i,j) = hsl(i,j) + h2oload
+                 h2oload = hfac * hsl(i,j)
+                 hsl(i,j) = hsl(i,j) - h2oload
+               end if
+               h2o(i,j) = h2o(i,j) + wkm1(i,j) + h2oload
                if ( h2o(i,j) < hmin ) then
                  ! Water created to keep the minimum storage
                  qmin = qmin + (hmin - h2o(i,j))
@@ -154,7 +165,10 @@ module mod_chym_model
             end if
           end do
         end do
+        pmean(:,:) = pmean(:,:) + port(:,:)
       end do
+      ! Daily mean discharge leaving each cell (m^3/s), for the output
+      pmean(:,:) = pmean(:,:) / real(model_nsteps)
 
       ! Daily mean discharge into each sea cell (m^3/s)
       chym_dis(:,:) = real(real(chym_dis(:,:),8)/daysec)
@@ -211,7 +225,7 @@ module mod_chym_model
         do i = 2, chym_nlon-1
           idir = fmap(i,j)
           if ( luse(i,j) /= ocean .and. idir >= 1 .and. idir <= 8 ) then
-            s = s + real(h2o(i,j),8)
+            s = s + real(h2o(i,j),8) + real(hsl(i,j),8)
           end if
         end do
       end do

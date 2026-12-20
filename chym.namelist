@@ -4,6 +4,8 @@
  nfarm = 0,
  ifarm = 76,
  riverrad = 50.0,
+ hillslope_k = 1.5,       ! days: residence time of the hillslope store
+                          ! (0 = runoff straight into the rivers)
  mouthsep = 25.0,
  resfill = 0.5,
  irloss = 0.10,
@@ -21,9 +23,25 @@
  dnresv = 'reservoirs.txt',   ! ' ' = no reservoirs
 /
 
-! UNUSED
+! Coupled, the dates come from the RegESM clock, but the year of sdate
+! still selects the reservoirs in operation at the start: keep it right.
 &timeparam
  sdate = 1979080100, ! Start date in YYYYMMDDHH
  edate = 1987123100, ! Start date in YYYYMMDDHH
  calendar = 'gregorian',
+/
+
+! Optional: global attributes of the output files (CORDEX style).
+! Empty entries are not written.
+&metadata
+ institution = 'Abdus Salam International Centre for Theoretical Physics, Trieste, Italy',
+ institute_id = 'ICTP',
+ contact = ' ',
+ project_id = 'CORDEX',
+ domain = 'MED-12',
+ driving_model_id = ' ',
+ driving_experiment_name = ' ',
+ experiment_id = ' ',
+ references = ' ',
+ comment = ' ',
 /

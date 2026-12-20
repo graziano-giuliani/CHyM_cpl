@@ -66,6 +66,25 @@ module mod_chym_param
   integer(8) :: sdate , edate
   character(len=32) :: calendar
   character(len=256) :: dnres, dnini, dnout, dnstt
+  ! Output: monthly files PREFIX_YYYYMMDDHH.nc, PREFIX = dnout without .nc
+  character(len=256) :: outprefix
+  integer :: outyear = -1, outmonth = -1, outday0 = 1
+  ! The model year comes from the driver (ESMF clock) when it passes it
+  logical :: year_from_driver = .false.
+  ! fill value of the output fields, as in CORDEX
+  real, parameter :: fillvalue = 1.0e20
+  ! Global attributes of the output files (namelist metadata, optional)
+  character(len=256) :: title = 'CHyM river discharge (RegESM coupled)'
+  character(len=256) :: institution = ' '
+  character(len=256) :: institute_id = ' '
+  character(len=256) :: contact = ' '
+  character(len=256) :: project_id = ' '
+  character(len=256) :: domain = ' '
+  character(len=256) :: driving_model_id = ' '
+  character(len=256) :: driving_experiment_name = ' '
+  character(len=256) :: experiment_id = ' '
+  character(len=256) :: references = ' '
+  character(len=512) :: comment = ' '
 
 !-----------------------------------------------------------------------
 !     CHYM model parameters
@@ -81,6 +100,12 @@ module mod_chym_param
   real, allocatable :: chym_lsm(:,:)
   ! Volume of river water
   real, allocatable :: h2o(:,:)
+  ! Water in the hillslope store (m^3), and its residence time (days):
+  ! the runoff of a cell passes through it before entering the river
+  ! (0 = no store). As in CHyM-roff: the delay of the soil and the
+  ! hillslopes, calibrated on the GRDC stations at 1.5 days.
+  real, allocatable :: hsl(:,:)
+  real :: hillslope_k = 0.0
   ! Effective water flow velocity (m/s)
   real, allocatable :: alfa(:,:)
   ! Mean discarge from previous rum (m**3/s)
@@ -101,6 +126,8 @@ module mod_chym_param
   real, allocatable :: bwet(:,:)
   ! port CHyM
   real, allocatable :: port(:,:)
+  ! discharge averaged over the routing steps of the day (output)
+  real, allocatable :: pmean(:,:)
   ! wkm1 CHyM
   real, allocatable :: wkm1(:,:)
   ! Manning coeff
@@ -123,6 +150,8 @@ module mod_chym_param
   integer, allocatable :: chym_mask(:,:)
 
 #ifdef NILE
+  ! Nile discharge to the sea (m3/s), monthly climatology of the Med-CORDEX
+  ! phase 3 protocol (Somot et al., 2023, doi:10.5281/zenodo.8210985)
   real, parameter, dimension(12) :: nile_fresh_flux = &
       [ 336,  396,  407,  399,  472,  615,  &
         634,  557,  412,  373,  372,  352]

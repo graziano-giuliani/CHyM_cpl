@@ -22,31 +22,31 @@ The model needs a similar namelist as the one used for the CHyM-roff at runtime.
 ## Output
 
 The output has the same format as in CHyM-roff: monthly netCDF files
-*PREFIX_YYYYMMDDHH.nc*, where PREFIX is *dnout* in the namelist without the
-*.nc* suffix, following the CF conventions with CORDEX-like metadata
-(optional namelist *&metadata*, see *chym.namelist*). Each record is the
-daily mean of the day, stamped at 12:00 with its bounds in *time_bnds*:
+`PREFIX_YYYYMMDDHH.nc`, where PREFIX is `dnout` in the namelist without the
+`.nc` suffix, following the CF conventions with CORDEX-like metadata
+(optional namelist `&metadata`, see `chym.namelist`). Each record is the
+daily mean of the day, stamped at 12:00 with its bounds in `time_bnds`:
 
 | Variable | Units | Content |
 |---|---|---|
-| *dis* | m3 s-1 | daily mean discharge leaving each cell; missing outside the river network |
-| *dis_sea* | m3 s-1 | daily mean discharge into the sea on the outlet cells, prescribed discharges included |
-| *ro* | m s-1 | runoff received from the coupled land surface |
-| *outlet* | m3 s-1 | weight of each outlet (mean discharge of the aggregated mouths) |
-| *areacella* | m2 | cell area |
-| *upstream_area* | km2 | area drained at the cell outlet, the cell included |
+| `dis` | m³ s⁻¹ | daily mean discharge leaving each cell; missing outside the river network |
+| `dis_sea` | m³ s⁻¹ | daily mean discharge into the sea on the outlet cells, prescribed discharges included |
+| `ro` | m s⁻¹ | runoff received from the coupled land surface |
+| `outlet` | m³ s⁻¹ | weight of each outlet (mean discharge of the aggregated mouths) |
+| `areacella` | m² | cell area |
+| `upstream_area` | km² | area drained at the cell outlet, the cell included |
 
 The runoff of each cell passes through the hillslope store of residence time
-*hillslope_k* (days, namelist *&iniparam*; 0 = no store) before entering the
-river, as in CHyM-roff; its content is saved in the restart file (*hsl*),
-together with the state of the release rule of the dams (*res_imean*,
-*res_iprev*, *res_kfac*, *res_release*), so that a restarted run gives the
+`hillslope_k` (days, namelist `&iniparam`; 0 = no store) before entering the
+river, as in CHyM-roff; its content is saved in the restart file (`hsl`),
+together with the state of the release rule of the dams (`res_imean`,
+`res_iprev`, `res_kfac`, `res_release`), so that a restarted run gives the
 same results as a continuous one.
 
-*iswrit* is the output interval in days. The date of the records comes from
-the RegESM clock (the year is passed to *chym_run*); stand-alone, the year
-starts from *sdate* and the calendar is the one of *&timeparam*. The restart
-records are still appended to the single file *dnres*.
+`iswrit` is the output interval in days. The date of the records comes from
+the RegESM clock (the year is passed to `chym_run`); stand-alone, the year
+starts from `sdate` and the calendar is the one of `&timeparam`. The restart
+records are still appended to the single file `dnres`.
 
 The Makefile in this directory is the same used on the ICTP MED-cordex target
 platform, the CINECA leonardo pre-exascale system.

@@ -14,8 +14,21 @@ For every GDW dam with at least MIN_CAP_MCM of storage:
   * if two dams fall on the same CHyM cell, the larger one is kept;
   * dams in the basins listed in EXCLUDE are written commented out, and so
     are dams for which no cell within 25 km has an upstream area within 30 %
-    of the GDW catchment (to be placed by hand) and dams without a
-    construction year in GDW (to be dated by hand).
+    of the GDW catchment (to be placed by hand) and dams that cannot be
+    dated.
+
+Dams without a construction year in GDW (YEAR_DAM; mostly satellite-detected
+GOODD/GROD entries):
+  * YEAR_TXT "Built before 1985" (from the satellite water record of GDW):
+    year0 = --before1985 (default 1900: active over the whole run);
+  * YEAR_TXT "Under construction" or "Planned": commented out;
+  * otherwise, with --gsw, the reservoir polygon of GDW is compared with the
+    transitions layer of the JRC Global Surface Water 1984-2021 (Pekel et
+    al., 2016; read over the network, only the windows of the reservoirs):
+    mostly water already in 1984 -> built before 1985, year0 = --before1985;
+    mostly new water -> filled after 1984, commented out to be dated by hand
+    (the yearly history that would give the year is only on Google Earth
+    Engine); without --gsw these dams are commented out.
 
 Columns written (see mod_reservoir.F90):
   name lon lat upa_km2 cap_km3 surf_km2 evap_mm_yr use_m3s year0 opmon qmean_m3s
@@ -30,7 +43,8 @@ not in GDW: evap_mm_yr (net open-water evaporation; EVAP_MED / EVAP_BS
 
 Usage:
   python3 gdw_to_reservoirs.py GDW_barriers_v1_0.txt chym_stk.nc reservoirs.txt
-          [--min-cap 1000] [--only NAME1,NAME2,...]
+          [--min-cap 1000] [--only NAME1,NAME2,...] [--gsw]
+          [--before1985 1900] [--polygons GDW_reservoirs_v1_0.shp]
 """
 
 import argparse
@@ -49,6 +63,13 @@ OPMON_BS, OPMON_MED = 3, 10        # before snowmelt / before the wet season
 # Basins left in the table but commented out: (label, lon, lat of the mouth)
 EXCLUDE = [("Danube", 29.7, 45.2)]
 
+# JRC Global Surface Water v1.4: transitions between 1984 and 2021, 10x10
+# degree tiles named after their north-west corner
+GSW_URL = ("/vsicurl/https://storage.googleapis.com/global-surface-water/"
+           "downloads2021/transitions/transitions_{lon}_{lat}v1_4_2021.tif")
+GSW_1984 = (1, 3, 4, 6, 7, 8)      # water in 1984: permanent, lost, seasonal...
+GSW_NEW = (2, 5)                   # new permanent, new seasonal
+
 IR = np.array([-1, 0, 1, 1, 1, 0, -1, -1, 0])
 JR = np.array([1, 1, 1, 0, -1, -1, -1, 0, 0])
 
@@ -59,6 +80,36 @@ def gc_km(la1, lo1, la2, lo2):
     return 2 * 6371.0 * np.arcsin(np.sqrt(np.minimum(a, 1.0)))
 
 
+def gsw_new_fraction(geom):
+    """Fraction of the water of the polygon that is new since 1984 (JRC GSW
+    transitions), and the water pixels counted; (None, 0) without water."""
+    import rasterio
+    from rasterio.features import geometry_mask
+    from rasterio.windows import from_bounds
+    x0, y0, x1, y1 = geom.bounds
+    new = old = 0
+    with rasterio.Env(GDAL_DISABLE_READDIR_ON_OPEN="EMPTY_DIR"):
+        for tlon in range(int(np.floor(x0 / 10)) * 10, int(np.ceil(x1 / 10)) * 10, 10):
+            for tlat in range(int(np.ceil(y1 / 10)) * 10, int(np.floor(y0 / 10)) * 10, -10):
+                url = GSW_URL.format(lon=f"{abs(tlon)}{'E' if tlon >= 0 else 'W'}",
+                                     lat=f"{abs(tlat)}{'N' if tlat >= 0 else 'S'}")
+                with rasterio.open(url) as r:
+                    w = from_bounds(max(x0, tlon), max(y0, tlat - 10),
+                                    min(x1, tlon + 10), min(y1, tlat), r.transform)
+                    w = w.round_offsets(op="floor").round_lengths(op="ceil")
+                    if w.width < 1 or w.height < 1:
+                        continue
+                    z = r.read(1, window=w)
+                    inside = ~geometry_mask([geom], out_shape=z.shape,
+                                            transform=r.window_transform(w),
+                                            all_touched=True)
+                    new += int(np.isin(z[inside], GSW_NEW).sum())
+                    old += int(np.isin(z[inside], GSW_1984).sum())
+    if new + old == 0:
+        return None, 0
+    return new / (new + old), new + old
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("gdw")
@@ -66,6 +117,12 @@ def main():
     ap.add_argument("out")
     ap.add_argument("--min-cap", type=float, default=1000.0, help="minimum capacity, MCM")
     ap.add_argument("--only", default="", help="comma-separated GDW DAM_NAMEs to keep")
+    ap.add_argument("--gsw", action="store_true",
+                    help="date the dams without a year with the JRC Global Surface Water")
+    ap.add_argument("--before1985", type=int, default=1900,
+                    help="year0 of the dams built before 1985 with no year (default 1900)")
+    ap.add_argument("--polygons", default="GDW/GDW_v1_0_shp/GDW_reservoirs_v1_0.shp",
+                    help="GDW reservoir polygons, for --gsw")
     a = ap.parse_args()
 
     d = pd.read_csv(a.gdw, low_memory=False, encoding="latin-1").replace(-99, np.nan)
@@ -144,7 +201,9 @@ def main():
             river=str(r["RIVER"]) if isinstance(r["RIVER"], str) else "",
             use_main=str(r["MAIN_USE"]) if isinstance(r["MAIN_USE"], str) else "",
             dor=r["DOR_PC"], sea="Black Sea" if blacksea else "Mediterranean",
-            cell=(j, i), cupa=up[j, i], excluded=basin, noyear=not np.isfinite(r["YEAR_DAM"]))
+            cell=(j, i), cupa=up[j, i], excluded=basin, noyear=not np.isfinite(r["YEAR_DAM"]),
+            gdw_id=int(r["GDW_ID"]), yearsrc="",
+            year_txt=str(r["YEAR_TXT"]) if isinstance(r["YEAR_TXT"], str) else "")
         row["dist"] = dist[j, i]
         if (j, i) in seen:
             k = seen[(j, i)]
@@ -155,6 +214,14 @@ def main():
         rows.append(row)
 
     rows.sort(key=lambda r: (r["sea"], r["river"], -r["upa"]))
+    polys = {}
+    undated = [r["gdw_id"] for r in rows if r["noyear"] and not r["excluded"]]
+    if a.gsw and undated:
+        import geopandas as gpd
+        ids = ",".join(str(k) for k in undated)
+        g = gpd.read_file(a.polygons, columns=["GDW_ID"], where=f"GDW_ID IN ({ids})")
+        g = g.to_crs("EPSG:4326")
+        polys = dict(zip(g["GDW_ID"].astype(int), g.geometry))
     for r in rows:
         if np.isfinite(r["gupa"]) and abs(r["upa"] / r["gupa"] - 1) > 0.3 and not r["excluded"]:
             # no CHyM cell within 25 km has a comparable upstream area:
@@ -162,10 +229,29 @@ def main():
             r["excluded"] = (f"CHECK CELL: CHyM upa {r['upa']:.0f} vs GDW {r['gupa']:.0f}")
             print(f"commented out {r['name']}: CHyM upa {r['upa']:.0f} vs GDW {r['gupa']:.0f}")
         elif r["noyear"] and not r["excluded"]:
-            # no construction year (mostly satellite-detected GOODD/GROD
-            # entries): year0 = 1900 would make it active all the time
-            r["excluded"] = "CHECK: NO YEAR IN GDW, set year0 by hand"
-            print(f"commented out {r['name']}: no construction year in GDW")
+            txt = r["year_txt"].lower()
+            if "construction" in txt or "planned" in txt:
+                r["excluded"] = f"CHECK: {r['year_txt']} in GDW"
+            elif "before 1985" in txt:
+                r["year"] = a.before1985
+                r["yearsrc"] = "built before 1985 (GDW YEAR_TXT)"
+            elif a.gsw and r["gdw_id"] in polys:
+                f, npix = gsw_new_fraction(polys[r["gdw_id"]])
+                if f is None:
+                    r["excluded"] = "CHECK: NO YEAR IN GDW, no water in JRC GSW"
+                elif f < 0.5:
+                    r["year"] = a.before1985
+                    r["yearsrc"] = (f"built before 1985 (JRC GSW: {100 * (1 - f):.0f}% "
+                                    "of the water already in 1984)")
+                else:
+                    r["excluded"] = (f"CHECK: NO YEAR IN GDW, filled after 1984 (JRC GSW: "
+                                     f"{100 * f:.0f}% new water), set year0 by hand")
+            else:
+                r["excluded"] = "CHECK: NO YEAR IN GDW, set year0 by hand"
+            if r["excluded"]:
+                print(f"commented out {r['name']}: {r['excluded']}")
+            else:
+                print(f"dated {r['name']}: year0 {r['year']}, {r['yearsrc']}")
     with open(a.out, "w") as f:
         f.write("# CHyM reservoir table generated from Global Dam Watch GDW_barriers_v1_0\n"
                 f"# dams with capacity >= {a.min_cap:.0f} MCM draining to the Mediterranean or Black Sea\n"
@@ -173,12 +259,15 @@ def main():
                 "# upa_km2: CHyM upstream area of the chosen cell (GDW catchment in the comment)\n"
                 f"# defaults, NOT from GDW: evap_mm_yr ({EVAP_BS} Black Sea, {EVAP_MED} Mediterranean),\n"
                 f"#   use_m3s 0, opmon ({OPMON_BS} Black Sea, {OPMON_MED} Mediterranean)\n"
-                "# year0 = 1900 where GDW gives no year; lines starting with '#' are ignored\n"
+                f"# year0 = {a.before1985} for the dams built before 1985 without a year "
+                "(source in the comment); lines starting with '#' are ignored\n"
                 "#\n# name lon lat upa_km2 cap_km3 surf_km2 evap_mm_yr use_m3s year0 opmon qmean_m3s\n")
         for r in rows:
             note = (f"   # {r['river']}, {r['sea']}, main use {r['use_main'] or '?'}, "
                     f"DOR {r['dor']:.0f}%, GDW catchment {r['gupa']:.0f} km2, "
                     f"cell {r['dist']:.1f} km away")
+            if r["yearsrc"]:
+                note += f", year0: {r['yearsrc']}"
             line = (f"{r['name']:32s} {r['lon']:8.3f} {r['lat']:7.3f} {r['upa']:8.0f} "
                     f"{r['cap']:7.3f} {r['surf']:8.1f} {r['evap']:5.0f} {r['use']:4.0f} "
                     f"{r['year']:5d} {r['opmon']:3d} {r['qmean']:8.1f}")

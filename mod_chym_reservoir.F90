@@ -18,7 +18,9 @@
 !    The table of reservoirs is a text file, one reservoir per line:
 !      name lon lat upa_km2 cap_km3 surf_km2 evap_mm_yr use_m3s year0 opmon
 !      qmean_m3s
-!    upa_km2   : upstream area used to pick the dam cell (0: largest river
+!    upa_km2   : upstream area used to pick the dam cell: the river cell
+!                within 25 km minimising |log(upa_cell/upa_km2)| + 0.02/km
+!                * distance, as gdw_to_reservoirs.py (0: largest river
 !                within 25 km)
 !    year0     : first year of operation (the cell is a plain river before)
 !    opmon     : first month of the operational year (k is reset then)
@@ -55,6 +57,7 @@ module mod_chym_reservoir
 
   real(8), parameter :: alpha = 0.85d0
   real(8), parameter :: yrsec = 365.25d0*86400.0d0
+  real(8), parameter :: dist_w = 0.02d0   ! cell choice: area-mismatch units/km
   ! Monthly share of the annual open-water evaporation (mid-latitudes)
   real(8), parameter, dimension(12) :: evw = &
     [ 0.02d0, 0.02d0, 0.04d0, 0.07d0, 0.11d0, 0.14d0, &
@@ -124,7 +127,8 @@ module mod_chym_reservoir
           if ( d > 25.0d0 ) cycle
           up = real(chym_drai(i,j),8) + real(chym_area(i,j),8)
           if ( res(k)%upa > 0.0d0 ) then
-            score = abs(log(up/res(k)%upa))
+            ! area match, nearer cells preferred on near-ties
+            score = abs(log(up/res(k)%upa)) + dist_w*d
           else
             score = -up
           end if
@@ -160,8 +164,8 @@ module mod_chym_reservoir
       res(k)%iprev = res(k)%imean
       res(k)%active = ( year >= res(k)%year0 )
       if ( .true. ) then
-        write(output_unit,'(1x,a,a20,a,2f8.3,a,f10.0,a,f9.0,a,f7.2,a,f8.1,a,l2)') &
-          'CHYM - Reservoir ', trim(res(k)%name), ' cell ', &
+        write(output_unit,'(1x,a,a40,a,2f8.3,a,f10.0,a,f9.0,a,f7.2,a,f8.1,a,l2)') &
+          'CHYM - Reservoir ', res(k)%name, ' cell ', &
           chym_lon(res(k)%ic,res(k)%jc), chym_lat(res(k)%ic,res(k)%jc), &
           ' upa ', real(chym_drai(res(k)%ic,res(k)%jc)) + &
                    real(chym_area(res(k)%ic,res(k)%jc)), &
@@ -302,8 +306,8 @@ module mod_chym_reservoir
     do k = 1, nres
       if ( res(k)%ic < 0 .or. .not. res(k)%active ) cycle
       if ( lun /= 0 ) then
-        write(lun,'(a,1x,a20,f9.4,4f11.1,f8.3)') trim(now), &
-          trim(res(k)%name), res(k)%store*1.0d-9, res(k)%vin/dtin, &
+        write(lun,'(a,1x,a40,f9.4,4f11.1,f8.3)') trim(now), &
+          res(k)%name, res(k)%store*1.0d-9, res(k)%vin/dtin, &
           res(k)%vout/dtin, res(k)%vloss/dtin, res(k)%imean, res(k)%kfac
       end if
       s = s + res(k)%store

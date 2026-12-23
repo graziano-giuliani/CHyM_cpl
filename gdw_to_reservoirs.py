@@ -59,7 +59,7 @@ from netCDF4 import Dataset
 
 OCEAN = 15
 SEARCH_KM = 25.0
-DIST_W = 0.02                      # area-mismatch units per km
+DIST_W = 0.02                      # area-mismatch units per km (= dist_w of mod_reservoir)
 EVAP_BS, EVAP_MED = 400, 800       # mm/yr, net evaporation (rough defaults)
 OPMON_BS, OPMON_MED = 3, 10        # before snowmelt / before the wet season
 # Basins left in the table but commented out: (label, lon, lat of the mouth)
@@ -286,7 +286,7 @@ def main():
                 note += f", year0: {r['yearsrc']}"
             if r["qsrc"]:
                 note += f", {r['qsrc']}"
-            line = (f"{r['name']:32s} {r['lon']:8.3f} {r['lat']:7.3f} {r['upa']:8.0f} "
+            line = (f"{r['name']:32s} {r['lon']:8.3f} {r['lat']:7.3f} {r['upa']:10.2f} "
                     f"{r['cap']:7.3f} {r['surf']:8.1f} {r['evap']:5.0f} {r['use']:4.0f} "
                     f"{r['year']:5d} {r['opmon']:3d} {r['qmean']:10.3f}")
             if r["excluded"]:

@@ -35,7 +35,9 @@ Columns written (see mod_reservoir.F90):
 from GDW:  lon/lat = LONG_RIV/LAT_RIV (position on the river network,
            LONG_DAM/LAT_DAM if missing), upa = CATCH_SKM, cap = CAP_MCM/1000,
            surf = AREA_SKM, year0 = YEAR_DAM, qmean = DIS_AVG_LS/1000
-           (long-term naturalized mean discharge, HydroRIVERS).
+           (long-term naturalized mean discharge, HydroRIVERS; where GDW
+           gives none, the CHyM 'dis' of the cell if the static file has
+           it, otherwise the dam is commented out: qmean_m3s by hand).
 not in GDW: evap_mm_yr (net open-water evaporation; EVAP_MED / EVAP_BS
            below), use_m3s (consumptive withdrawal, 0), opmon (first month of
            the operational year: OPMON_BS for snowmelt-fed Black Sea rivers,
@@ -140,6 +142,8 @@ def main():
         msk = np.asarray(s["msk"][:])
         fdm = np.asarray(s["fdm"][:])
         up = np.asarray(s["dra"][:], float) + np.asarray(s["aer"][:], float)
+        dis = (np.asarray(s["dis"][:], float) if "dis" in s.variables
+               else None)                      # CHyM mean discharge (m3/s)
     ny, nx = fdm.shape
     routed = (lus != OCEAN) & (fdm >= 1) & (fdm <= 8)
     inner = np.zeros_like(routed)
@@ -198,6 +202,7 @@ def main():
             year=int(r["YEAR_DAM"]) if np.isfinite(r["YEAR_DAM"]) else 1900,
             opmon=OPMON_BS if blacksea else OPMON_MED,
             qmean=r["DIS_AVG_LS"] / 1000.0 if np.isfinite(r["DIS_AVG_LS"]) else 0.0,
+            qsrc="",
             river=str(r["RIVER"]) if isinstance(r["RIVER"], str) else "",
             use_main=str(r["MAIN_USE"]) if isinstance(r["MAIN_USE"], str) else "",
             dor=r["DOR_PC"], sea="Black Sea" if blacksea else "Mediterranean",
@@ -223,6 +228,17 @@ def main():
         g = g.to_crs("EPSG:4326")
         polys = dict(zip(g["GDW_ID"].astype(int), g.geometry))
     for r in rows:
+        if r["qmean"] <= 0.0 and not r["excluded"]:
+            # no mean discharge in GDW: the model needs one (0 makes it use
+            # the 'dis' of the static file, and stop if there is none)
+            q = dis[r["cell"]] if dis is not None else np.nan
+            if np.isfinite(q) and 0.0 < q < 1e10:
+                r["qmean"] = float(q)
+                r["qsrc"] = "qmean: CHyM dis (none in GDW)"
+                print(f"{r['name']}: no mean discharge in GDW, CHyM dis {q:.3f} m3/s")
+            else:
+                r["excluded"] = "CHECK: NO MEAN DISCHARGE IN GDW, set qmean_m3s by hand"
+                print(f"commented out {r['name']}: no mean discharge in GDW")
         if np.isfinite(r["gupa"]) and abs(r["upa"] / r["gupa"] - 1) > 0.3 and not r["excluded"]:
             # no CHyM cell within 25 km has a comparable upstream area:
             # written commented out, to be placed by hand
@@ -268,9 +284,11 @@ def main():
                     f"cell {r['dist']:.1f} km away")
             if r["yearsrc"]:
                 note += f", year0: {r['yearsrc']}"
+            if r["qsrc"]:
+                note += f", {r['qsrc']}"
             line = (f"{r['name']:32s} {r['lon']:8.3f} {r['lat']:7.3f} {r['upa']:8.0f} "
                     f"{r['cap']:7.3f} {r['surf']:8.1f} {r['evap']:5.0f} {r['use']:4.0f} "
-                    f"{r['year']:5d} {r['opmon']:3d} {r['qmean']:8.1f}")
+                    f"{r['year']:5d} {r['opmon']:3d} {r['qmean']:10.3f}")
             if r["excluded"]:
                 tag = r["excluded"] if r["excluded"].startswith("CHECK") else f"{r['excluded']} basin, left out"
                 line = "# " + line + f"   [{tag}]"

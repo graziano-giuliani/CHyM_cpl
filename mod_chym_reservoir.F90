@@ -146,16 +146,17 @@ module mod_chym_reservoir
         res(k)%ic = -1
         cycle
       end if
-      resid(res(k)%ic,res(k)%jc) = k
       res(k)%imean = res(k)%qmean0
       if ( res(k)%imean <= 0.0d0 ) then
         if ( .not. has_omdis ) then
           write(output_unit,*) 'Reservoir ', trim(res(k)%name), &
-            ': no qmean in the table and no dis in the static file'
-          error stop 'CHYM - reservoir table error'
+            ': no qmean in the table and no dis in the static file, ignored'
+          res(k)%ic = -1
+          cycle
         end if
         res(k)%imean = max(real(omdis(res(k)%ic,res(k)%jc),8),1.0d0)
       end if
+      resid(res(k)%ic,res(k)%jc) = k
       res(k)%iprev = res(k)%imean
       res(k)%active = ( year >= res(k)%year0 )
       if ( .true. ) then

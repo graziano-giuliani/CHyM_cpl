@@ -43,6 +43,15 @@ together with the state of the release rule of the dams (`res_imean`,
 `res_iprev`, `res_kfac`, `res_release`), so that a restarted run gives the
 same results as a continuous one.
 
+The irrigation withdrawal is the same as in CHyM-roff: the monthly
+consumption of the file `dnirr` (made by `isimip_irrigation.py` from the
+ISIMIP irrigation ensemble, doi:10.5281/zenodo.25573177), of which the share
+`irrfrac` is taken from the rivers, within the water available in each cell.
+`dnirr = ' '` turns it off. The python tools in this directory
+(`chym_config.py`, `gdw_to_reservoirs.py`, `isimip_irrigation.py`,
+`isimip_ensemble.py`) are copies of those of CHyM-roff, and read the
+experiment files of its `experiments` directory.
+
 `iswrit` is the output interval in days. The date of the records comes from
 the RegESM clock (the year is passed to `chym_run`); stand-alone, the year
 starts from `sdate` and the calendar is the one of `&timeparam`. The restart

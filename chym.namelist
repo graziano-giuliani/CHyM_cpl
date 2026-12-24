@@ -1,15 +1,13 @@
 &iniparam
  model_nsteps = 300,
  efficiency = 1.0,
- nfarm = 0,
- ifarm = 76,
  riverrad = 50.0,
  hillslope_k = 1.5,       ! days: residence time of the hillslope store
                           ! (0 = runoff straight into the rivers)
  mouthsep = 25.0,
  resfill = 0.5,
- irloss = 0.10,
- irmonfac = 0.8, 0.2, 0.5, 0.5, 0.0, 1.8, 1.8, 1.7, 0.9, 0.9, 0.5, 0.8,
+ irrfrac = 0.75,          ! share of the irrigation consumption taken from
+                          ! the rivers (the rest is groundwater, not routed)
 /
 
 &inputparam
@@ -21,6 +19,8 @@
  dnres = 'chym_rst_001.nc',
  dnstt = 'chym_stk.nc',
  dnresv = 'reservoirs.txt',   ! ' ' = no reservoirs
+ dnirr = ' ',          ! irrigation consumption (isimip_irrigation.py),
+                       ! ' ' = no irrigation
 /
 
 ! Coupled, the dates come from the RegESM clock, but the year of sdate

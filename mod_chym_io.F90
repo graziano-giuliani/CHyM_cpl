@@ -27,6 +27,7 @@ module mod_chym_io
    public :: chym_ini
    public :: chym_dispose
    public :: days_in_month
+   public :: read_irrigation
 
    contains
 
@@ -54,11 +55,10 @@ module mod_chym_io
     integer :: iretval
     integer :: lun
 
-    namelist /iniparam/ model_nsteps, efficiency, &
-            nfarm, ifarm, irloss, irmonfac, riverrad, mouthsep, resfill, &
-            hillslope_k
+    namelist /iniparam/ model_nsteps, efficiency, irrfrac, &
+            riverrad, mouthsep, resfill, hillslope_k
     namelist /inputparam/ isread, iswrit, nstep, &
-            dnres, dnini, dnout, dnstt, dnresv
+            dnres, dnini, dnout, dnstt, dnresv, dnirr
     namelist /timeparam/ sdate, edate, calendar
     namelist /metadata/ title, institution, institute_id, contact, &
             project_id, domain, driving_model_id,                 &
@@ -68,10 +68,7 @@ module mod_chym_io
 !     Read parameters
 !-----------------------------------------------------------------------
     efficiency = 1.0
-    nfarm = 0
-    ifarm(:) = 0
-    irloss = 0.0
-    irmonfac(:) = 0.0
+    irrfrac = 1.0
     mouthsep = 25.0
 
     open(newunit=lun, file=ifile, status='old', &
@@ -166,7 +163,8 @@ module mod_chym_io
     if (.not. allocated(fmap)) allocate(fmap(nlc,nbc))
     if (.not. allocated(accl)) allocate(accl(nlc,nbc))
     if (.not. allocated(luse)) allocate(luse(nlc,nbc))
-    if (.not. allocated(farm)) allocate(farm(nlc,nbc))
+    if (.not. allocated(irr_dem)) allocate(irr_dem(nlc,nbc))
+    irr_dem(:,:) = 0.0
     if (.not. allocated(port)) allocate(port(nlc,nbc))
     if (.not. allocated(pmean)) allocate(pmean(nlc,nbc))
     if (.not. allocated(wkm1)) allocate(wkm1(nlc,nbc))
@@ -310,16 +308,6 @@ module mod_chym_io
     end do
 
     call aggregate_mouths(contat)
-
-    do j = 1, chym_nlat
-      do i = 1, chym_nlon
-        if ( any(ifarm(1:nfarm) == luse(i,j) ) ) then
-          farm(i,j) = .true.
-        else
-          farm(i,j) = .false.
-        end if
-      end do
-    end do
 
     call nio_check(nf90_create('rivermouth.nc', nf90_clobber,ncid),__LINE__)
     call nio_check(nf90_def_dim(ncid,'lon',nlc,idimid(1)),__LINE__)
@@ -587,6 +575,10 @@ module mod_chym_io
     call put_text('creation_date', now)
     call put_text('static_file', dnstt)
     call put_text('reservoir_table', dnresv)
+    call put_text('irrigation_file', dnirr)
+    if ( len_trim(dnirr) > 0 ) &
+      call nio_check(nf90_put_att(ncid, nf90_global, 'irrigation_river_share', &
+                     irrfrac),__LINE__)
     call nio_check(nf90_put_att(ncid, nf90_global, &
                    'routing_steps_per_day', model_nsteps),__LINE__)
     call nio_check(nf90_put_att(ncid, nf90_global, &
@@ -917,6 +909,67 @@ module mod_chym_io
     call nio_check(nf90_close(ncid),__LINE__)
 
   end subroutine chym_ini
+
+  ! Irrigation consumption of a month (m3/s per cell) from dnirr; a year
+  ! not in the file takes the same month of the nearest year.
+  subroutine read_irrigation(yr, mon)
+    use netcdf
+    implicit none
+    integer, intent(in) :: yr, mon
+    integer, save :: ncid = -1, varid, nt = 0, lastrec = -1
+    integer, allocatable, save :: fyear(:), fmonth(:)
+    integer :: k, rec, dimid, vid, best
+    character(len=nf90_max_name) :: dname
+    has_irr = ( len_trim(dnirr) > 0 )
+    if ( .not. has_irr ) return
+    if ( ncid < 0 ) then
+      call nio_check(nf90_open(trim(dnirr), nf90_nowrite, ncid),__LINE__)
+      call nio_check(nf90_inq_varid(ncid, 'irr', varid),__LINE__)
+      call nio_check(nf90_inq_dimid(ncid, 'time', dimid),__LINE__)
+      call nio_check(nf90_inquire_dimension(ncid, dimid, dname, nt),__LINE__)
+      call nio_check(nf90_inq_dimid(ncid, 'lon', dimid),__LINE__)
+      call nio_check(nf90_inquire_dimension(ncid, dimid, dname, k),__LINE__)
+      if ( k /= nlc ) then
+        write(error_unit,*) 'CHYM - Irrigation file: lon size ', k, &
+                            ' static file ', nlc
+        call mpi_abort(mycomm, 1, k)
+      end if
+      call nio_check(nf90_inq_dimid(ncid, 'lat', dimid),__LINE__)
+      call nio_check(nf90_inquire_dimension(ncid, dimid, dname, k),__LINE__)
+      if ( k /= nbc ) then
+        write(error_unit,*) 'CHYM - Irrigation file: lat size ', k, &
+                            ' static file ', nbc
+        call mpi_abort(mycomm, 1, k)
+      end if
+      allocate(fyear(nt), fmonth(nt))
+      call nio_check(nf90_inq_varid(ncid, 'year', vid),__LINE__)
+      call nio_check(nf90_get_var(ncid, vid, fyear),__LINE__)
+      call nio_check(nf90_inq_varid(ncid, 'month', vid),__LINE__)
+      call nio_check(nf90_get_var(ncid, vid, fmonth),__LINE__)
+      write(output_unit,*) 'CHYM - Irrigation from ', trim(dnirr), ': ', &
+                           fyear(1), ' to ', fyear(nt), ', river share ', irrfrac
+    end if
+    rec = 0
+    best = huge(1)
+    do k = 1, nt
+      if ( fmonth(k) == mon .and. abs(fyear(k)-yr) < best ) then
+        best = abs(fyear(k)-yr)
+        rec = k
+      end if
+    end do
+    if ( rec == 0 ) then
+      write(error_unit,*) 'CHYM - Irrigation file: no month ', mon
+      call mpi_abort(mycomm, 1, k)
+    end if
+    if ( best > 0 .and. rec /= lastrec ) then
+      write(output_unit,*) 'CHYM - Irrigation of ', yr, mon, &
+                           ' taken from ', fyear(rec)
+    end if
+    lastrec = rec
+    call nio_check(nf90_get_var(ncid, varid, irr_dem, &
+         start = [ 1, 1, rec ], count = [ nlc, nbc, 1 ]),__LINE__)
+    where ( irr_dem < 0.0 .or. irr_dem > 1.0e10 ) irr_dem = 0.0
+  end subroutine read_irrigation
 
   subroutine nio_check(istatus,line)
 

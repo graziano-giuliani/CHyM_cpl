@@ -155,6 +155,7 @@ module mod_chym_iface
       integer, intent(in), optional :: iyear
 
       integer :: istep, y, m, d
+      integer, save :: irrkey = -1
 
 !-----------------------------------------------------------------------
 !     Run the model
@@ -186,6 +187,11 @@ module mod_chym_iface
         end if
 #endif
 
+        ! irrigation of this month (reloaded when year or month change)
+        if ( chym_year*100+m /= irrkey ) then
+          call read_irrigation(chym_year, m)
+          irrkey = chym_year*100+m
+        end if
         call chymmodel(chym_runoff, chym_dis, m, d)
         y = chym_year
 

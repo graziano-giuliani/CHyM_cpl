@@ -26,8 +26,6 @@ module mod_chym_param
   integer, allocatable :: pointn(:)
   integer, allocatable :: npoint(:)
   real, allocatable :: portata(:)
-  integer :: nfarm
-  integer, dimension(lntypes) :: ifarm
 
   integer, dimension(9), parameter :: ir = [-1, 0, 1, 1, 1, 0,-1,-1, 0]
   integer, dimension(9), parameter :: jr = [ 1, 1, 1, 0,-1,-1,-1, 0, 0]
@@ -114,6 +112,9 @@ module mod_chym_param
   ! Reservoir table (empty: no reservoirs), initial filling (fraction of
   ! capacity) of active reservoirs found empty, current model year
   character(len=256) :: dnresv = ' '
+  ! Monthly irrigation water consumption on the CHyM grid (m3/s per cell,
+  ! isimip_irrigation.py), ' ' = no irrigation
+  character(len=256) :: dnirr = ' '
   real :: resfill = 0.5
   integer :: chym_year = 9999
   ! Flow directions map
@@ -142,8 +143,9 @@ module mod_chym_param
   real, allocatable :: corner_lat(:,:,:)
   ! CHyM corner lon
   real, allocatable :: corner_lon(:,:,:)
-  ! Farmland ?
-  logical, allocatable :: farm(:,:)
+  ! Irrigation consumption of the current month (m3/s per cell)
+  real, allocatable :: irr_dem(:,:)
+  logical :: has_irr = .false.
 
   real, allocatable :: chym_runoff(:,:)
   real, allocatable :: chym_dis(:,:)
@@ -207,7 +209,9 @@ module mod_chym_param
 #endif
 
   real :: efficiency
-  real :: irloss
+  ! Share of the irrigation consumption taken from the rivers (the rest
+  ! comes from the groundwater, not represented)
+  real :: irrfrac = 1.0
   real :: riverrad !! River radius for Ocean Model (or dis in stk)
   ! Minimum distance (km) between the river outlets passed to the ocean.
   ! Mouths closer than this are aggregated into the largest one nearby.
@@ -215,8 +219,6 @@ module mod_chym_param
   ! For each sea cell receiving water: the outlet (collector) cell it is
   ! aggregated into.
   integer, allocatable :: colx(:,:), coly(:,:)
-  ! Northern emisphere summer !!!!
-  real, dimension(12) :: irmonfac
 
   contains
 

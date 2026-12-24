@@ -35,9 +35,10 @@ module mod_chym_model
 !-----------------------------------------------------------------------
 
       integer :: i, j, ii, jj, imin, ilnd, idir
-      real :: dm, area, deltat, h2oload, irtmp, hmin, hfac
+      real :: dm, area, deltat, h2oload, hmin, hfac
       ! Daily water budget (m^3), double precision accumulators
       real(8) :: qin, qsea, qout, qsink, qirr, qmin, store0, store1
+      real(8) :: qiru
       integer, save :: lastmon = -1, lastday = -1, lunres = 0
       character(len=10) :: resdate
       real(8) :: daysec
@@ -64,6 +65,7 @@ module mod_chym_model
       qout = 0.0d0
       qsink = 0.0d0
       qirr = 0.0d0
+      qiru = 0.0d0
       qmin = 0.0d0
       qres = 0.0d0
       store0 = routed_storage( )
@@ -141,6 +143,19 @@ module mod_chym_model
                  qmin = qmin + (hmin - h2o(i,j))
                  h2o(i,j) = hmin
                end if
+               if ( has_irr ) then
+                 ! Irrigation consumption, from the river (or reservoir)
+                 ! storage of the cell, as far as there is water
+                 dm = irrfrac*irr_dem(i,j)*deltat
+                 if ( dm > 0.0 ) then
+                   if ( dm > h2o(i,j) - hmin ) then
+                     qiru = qiru + (dm - (h2o(i,j) - hmin))
+                     dm = h2o(i,j) - hmin
+                   end if
+                   h2o(i,j) = h2o(i,j) - dm
+                   qirr = qirr + dm
+                 end if
+               end if
                if ( res_active(resid(i,j)) ) then
                  ! Dam cell: evaporation and withdrawal from the
                  ! reservoir; port reports the release.
@@ -151,16 +166,7 @@ module mod_chym_model
                  port(i,j) = res(resid(i,j))%dmlast / deltat
                  cycle
                end if
-               if ( farm(i,j) ) then
-                 irtmp = irmonfac(imon)/deltat
-                 ! Some water is not transmitted for irrigation
-                 bwet(i,j) = (1.0-irtmp) * h2o(i,j) / chym_dx(i,j)
-                 ! Evaporative loss of the water for irrigation
-                 qirr = qirr + irloss*irtmp*h2o(i,j)
-                 h2o(i,j) = (1.0-irloss*irtmp) * h2o(i,j)
-               else
-                 bwet(i,j) = h2o(i,j) / chym_dx(i,j)
-               end if
+               bwet(i,j) = h2o(i,j) / chym_dx(i,j)
                port(i,j) = alfa(i,j) * bwet(i,j)
             end if
           end do
@@ -192,12 +198,12 @@ module mod_chym_model
       !            + reservoir losses) - dS/dt
       write(output_unit,fmt='(1x,A)') 'CHYM - Daily budget (m3/s): '// &
         '   runoff_in    to_sea   out_catch     sinks  irrigat.  '// &
-        'created     dS/dt  residual reservoir'
-      write(output_unit,fmt='(1x,A,9F10.1)') 'CHYM - Budget             : ', &
+        'created     dS/dt  residual reservoir irr_unmet'
+      write(output_unit,fmt='(1x,A,10F10.1)') 'CHYM - Budget             : ', &
         qin/daysec, qsea/daysec, qout/daysec, qsink/daysec, qirr/daysec, &
         qmin/daysec, (store1-store0)/daysec, &
         (qin+qmin-qsea-qout-qsink-qirr-qres-(store1-store0))/daysec, &
-        qres/daysec
+        qres/daysec, qiru/daysec
 
       write(output_unit,fmt='(1x,A,F16.2)')"CHYM - Discharge max value: ", &
                              maxval(port)

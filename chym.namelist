@@ -19,6 +19,8 @@
  dnres = 'chym_rst_001.nc',
  dnstt = 'chym_stk.nc',
  dnresv = 'reservoirs.txt',   ! ' ' = no reservoirs
+ dnlake = ' ',          ! natural lake table (hydrolakes_to_lakes.py),
+                       ! ' ' = no lakes
  dnirr = ' ',          ! irrigation consumption (isimip_irrigation.py),
                        ! ' ' = no irrigation
 /

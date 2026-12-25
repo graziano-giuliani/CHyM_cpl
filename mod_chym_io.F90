@@ -58,7 +58,7 @@ module mod_chym_io
     namelist /iniparam/ model_nsteps, efficiency, irrfrac, &
             riverrad, mouthsep, resfill, hillslope_k
     namelist /inputparam/ isread, iswrit, nstep, &
-            dnres, dnini, dnout, dnstt, dnresv, dnirr
+            dnres, dnini, dnout, dnstt, dnresv, dnlake, dnirr
     namelist /timeparam/ sdate, edate, calendar
     namelist /metadata/ title, institution, institute_id, contact, &
             project_id, domain, driving_model_id,                 &
@@ -575,6 +575,7 @@ module mod_chym_io
     call put_text('creation_date', now)
     call put_text('static_file', dnstt)
     call put_text('reservoir_table', dnresv)
+    call put_text('lake_table', dnlake)
     call put_text('irrigation_file', dnirr)
     if ( len_trim(dnirr) > 0 ) &
       call nio_check(nf90_put_att(ncid, nf90_global, 'irrigation_river_share', &

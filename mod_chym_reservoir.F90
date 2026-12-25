@@ -28,6 +28,22 @@
 !                in both cases it is then updated with a 1-year running mean)
 !    Lines starting with '#' are comments.
 !
+!    Natural lakes (second table, hydrolakes_to_lakes.py from HydroLAKES)
+!    use the same cells and accounting, with the outflow of WaterGAP (Doll,
+!    Kaspar and Lehner, 2003, J. Hydrol. 270, 105-134) instead of the
+!    release rule:
+!
+!      Q = k S (S/Smax)^1.5      Smax = area * active depth
+!
+!    S is the active storage, the storage of the cell (the water below the
+!    outlet level is not modelled). An empty lake (cold start) is filled to
+!    the storage of equilibrium with its mean inflow. One lake per line:
+!      name lon lat upa_km2 area_km2 depth_m k_day evap_mm_yr qmean_m3s
+!    depth_m   : active depth (WaterGAP: 5 m)
+!    k_day     : outflow coefficient (WaterGAP: 0.01 1/day, MED: 0.03)
+!    evap_mm_yr: net evaporation from the lake surface (0: none)
+!    The dams are placed first: a lake on a cell taken by a dam is ignored.
+!
 module mod_chym_reservoir
   use iso_fortran_env, only : output_unit
   use mod_chym_param
@@ -40,6 +56,9 @@ module mod_chym_reservoir
     integer :: year0, opmon
     integer :: ic = -1, jc = -1      ! dam cell (lon index, lat index)
     logical :: active = .false.
+    logical :: lake = .false.        ! natural lake (WaterGAP outflow)
+    real(8) :: smax = 0.0d0          ! lake: active storage at the outlet level (m3)
+    real(8) :: klak = 0.0d0          ! lake: outflow coefficient (1/s)
     real(8) :: imean = 0.0d0         ! running mean inflow (m3/s)
     real(8) :: iprev = 0.0d0         ! inflow over the last step (m3/s)
     real(8) :: kfac = 1.0d0          ! Hanasaki release coefficient
@@ -52,7 +71,8 @@ module mod_chym_reservoir
 
   type(reservoir), allocatable, public :: res(:)
   integer, allocatable, public :: resid(:,:)
-  integer, public :: nres = 0
+  integer, public :: nres = 0      ! dams and lakes
+  integer, public :: nlak = 0      ! of which lakes
   real(8), public :: qres = 0.0d0
 
   real(8), parameter :: alpha = 0.85d0
@@ -71,49 +91,25 @@ module mod_chym_reservoir
 
   contains
 
-  ! Read the table and locate the dam cells. Called on every rank.
-  subroutine res_init(fname, year)
+  ! Read the tables and locate the dam and lake cells.
+  subroutine res_init(fname, lname, year)
     implicit none
-    character(len=*), intent(in) :: fname
+    character(len=*), intent(in) :: fname, lname
     integer, intent(in) :: year
-    character(len=512) :: line
-    integer :: lun, ios, n, i, j, k
+    integer :: n, i, j, k, ndam
     real(8) :: d, best, score, up
-    type(reservoir) :: r
 
     if (.not. allocated(resid)) allocate(resid(chym_nlon,chym_nlat))
     resid = 0
     nres = 0
-    if ( len_trim(fname) == 0 ) return
-    open(newunit=lun, file=trim(fname), status='old', action='read', &
-         iostat=ios)
-    if ( ios /= 0 ) then
-      write(output_unit,*) 'Cannot open reservoir table ', trim(fname)
-      error stop 'CHYM - reservoir table error'
-    end if
-    n = 0
-    do
-      read(lun,'(a)',iostat=ios) line
-      if ( ios /= 0 ) exit
-      if ( len_trim(line) == 0 .or. adjustl(line(1:1)) == '#' ) cycle
-      n = n + 1
-    end do
+    nlak = 0
+    ndam = table_lines(fname)
+    nlak = table_lines(lname)
+    n = ndam + nlak
+    if ( n == 0 ) return
     allocate(res(n))
-    rewind(lun)
-    k = 0
-    do
-      read(lun,'(a)',iostat=ios) line
-      if ( ios /= 0 ) exit
-      if ( len_trim(line) == 0 .or. adjustl(line(1:1)) == '#' ) cycle
-      k = k + 1
-      read(line,*) r%name, r%lon, r%lat, r%upa, r%cap, r%surf, r%evap, &
-                   r%use, r%year0, r%opmon, r%qmean0
-      r%cap = r%cap * 1.0d9          ! km3 -> m3
-      r%surf = r%surf * 1.0d6        ! km2 -> m2
-      r%evap = r%evap * 1.0d-3       ! mm/yr -> m/yr
-      res(k) = r
-    end do
-    close(lun)
+    call read_table(fname, 1, .false.)
+    call read_table(lname, ndam+1, .true.)
     nres = n
 
     do k = 1, nres
@@ -146,7 +142,7 @@ module mod_chym_reservoir
       end if
       if ( resid(res(k)%ic,res(k)%jc) /= 0 ) then
         write(output_unit,*) 'Reservoir ', trim(res(k)%name), &
-          ': cell already used by another reservoir, ignored'
+          ': cell already used by another reservoir or lake, ignored'
         res(k)%ic = -1
         cycle
       end if
@@ -163,7 +159,15 @@ module mod_chym_reservoir
       resid(res(k)%ic,res(k)%jc) = k
       res(k)%iprev = res(k)%imean
       res(k)%active = ( year >= res(k)%year0 )
-      if ( .true. ) then
+      if ( res(k)%lake ) then
+        write(output_unit,'(1x,a,a40,a,2f8.3,a,f10.0,a,f9.0,a,f7.2,a,f8.1)') &
+          'CHYM - Lake      ', res(k)%name, ' cell ', &
+          chym_lon(res(k)%ic,res(k)%jc), chym_lat(res(k)%ic,res(k)%jc), &
+          ' upa ', real(chym_drai(res(k)%ic,res(k)%jc)) + &
+                   real(chym_area(res(k)%ic,res(k)%jc)), &
+          ' (table ', res(k)%upa, ') Smax km3 ', res(k)%smax*1.0d-9, &
+          ' qmean ', res(k)%imean
+      else
         write(output_unit,'(1x,a,a40,a,2f8.3,a,f10.0,a,f9.0,a,f7.2,a,f8.1,a,l2)') &
           'CHYM - Reservoir ', res(k)%name, ' cell ', &
           chym_lon(res(k)%ic,res(k)%jc), chym_lat(res(k)%ic,res(k)%jc), &
@@ -173,10 +177,86 @@ module mod_chym_reservoir
           ' qmean ', res(k)%imean, ' active', res(k)%active
       end if
     end do
+
+    contains
+
+    integer function table_lines(fn) result(nl)
+      character(len=*), intent(in) :: fn
+      character(len=512) :: line
+      integer :: lun, ios
+      nl = 0
+      if ( len_trim(fn) == 0 ) return
+      open(newunit=lun, file=trim(fn), status='old', action='read', &
+           iostat=ios)
+      if ( ios /= 0 ) then
+        write(output_unit,*) 'Cannot open reservoir or lake table ', trim(fn)
+        error stop 'CHYM - reservoir table error'
+      end if
+      do
+        read(lun,'(a)',iostat=ios) line
+        if ( ios /= 0 ) exit
+        if ( len_trim(line) == 0 .or. adjustl(line(1:1)) == '#' ) cycle
+        nl = nl + 1
+      end do
+      close(lun)
+    end function table_lines
+
+    subroutine read_table(fn, k0, lakes)
+      character(len=*), intent(in) :: fn
+      integer, intent(in) :: k0
+      logical, intent(in) :: lakes
+      character(len=512) :: line
+      integer :: lun, ios, kk
+      real(8) :: area, depth, kday
+      type(reservoir) :: r
+      if ( len_trim(fn) == 0 ) return
+      open(newunit=lun, file=trim(fn), status='old', action='read')
+      kk = k0 - 1
+      do
+        read(lun,'(a)',iostat=ios) line
+        if ( ios /= 0 ) exit
+        if ( len_trim(line) == 0 .or. adjustl(line(1:1)) == '#' ) cycle
+        kk = kk + 1
+        r = reservoir('', 0.0d0, 0.0d0, 0.0d0, 0.0d0, 0.0d0, 0.0d0, 0.0d0, &
+                      0.0d0, 0, 1)
+        if ( lakes ) then
+          read(line,*,iostat=ios) r%name, r%lon, r%lat, r%upa, area, depth, &
+                       kday, r%evap, r%qmean0
+          r%lake = .true.
+          r%surf = area * 1.0d6          ! km2 -> m2
+          r%smax = r%surf * depth
+          r%cap = r%smax
+          r%klak = kday / 86400.0d0
+          r%year0 = -huge(1)
+          if ( r%smax <= 0.0d0 .or. r%klak <= 0.0d0 ) ios = 1
+        else
+          read(line,*,iostat=ios) r%name, r%lon, r%lat, r%upa, r%cap, &
+                       r%surf, r%evap, r%use, r%year0, r%opmon, r%qmean0
+          r%cap = r%cap * 1.0d9          ! km3 -> m3
+          r%surf = r%surf * 1.0d6        ! km2 -> m2
+        end if
+        if ( ios /= 0 ) then
+          write(output_unit,*) 'Bad line in ', trim(fn), ': ', trim(line)
+          error stop 'CHYM - reservoir table error'
+        end if
+        r%evap = r%evap * 1.0d-3         ! mm/yr -> m/yr
+        res(kk) = r
+      end do
+      close(lun)
+    end subroutine read_table
+
   end subroutine res_init
 
-  ! Make sure active reservoirs hold at least frac*C (cold start, or a
-  ! restart written before the reservoirs existed). Works on any array
+  ! Storage of a lake in equilibrium with its mean inflow
+  real(8) function lake_eq(k)
+    implicit none
+    integer, intent(in) :: k
+    lake_eq = res(k)%smax * (res(k)%imean/(res(k)%klak*res(k)%smax))**0.4d0
+  end function lake_eq
+
+  ! Make sure active reservoirs hold at least frac*C, and lakes their
+  ! equilibrium storage (cold start, or a restart written before the
+  ! reservoirs or lakes existed). Works on any array
   ! indexed with global (lon, lat) indices; returns the volume added.
   real(8) function res_fill(h, frac) result(added)
     implicit none
@@ -186,7 +266,13 @@ module mod_chym_reservoir
     added = 0.0d0
     do k = 1, nres
       if ( res(k)%ic < 0 .or. .not. res(k)%active ) cycle
-      if ( h(res(k)%ic,res(k)%jc) < 0.01*res(k)%cap ) then
+      if ( res(k)%lake ) then
+        ! empty lake: storage of equilibrium with the mean inflow
+        if ( h(res(k)%ic,res(k)%jc) < 0.01*lake_eq(k) ) then
+          added = added + lake_eq(k) - h(res(k)%ic,res(k)%jc)
+          h(res(k)%ic,res(k)%jc) = real(lake_eq(k))
+        end if
+      else if ( h(res(k)%ic,res(k)%jc) < 0.01*res(k)%cap ) then
         added = added + frac*res(k)%cap - h(res(k)%ic,res(k)%jc)
         h(res(k)%ic,res(k)%jc) = real(frac*res(k)%cap)
       end if
@@ -203,6 +289,7 @@ module mod_chym_reservoir
     do k = 1, nres
       if ( res(k)%ic < 0 ) cycle
       res(k)%store = real(h(res(k)%ic,res(k)%jc),8)
+      if ( res(k)%lake ) cycle          ! outflow from the storage
       if ( res(k)%restored ) cycle      ! k and release from the restart
       res(k)%kfac = res(k)%store / (alpha*res(k)%cap)
       c = res(k)%cap / (res(k)%imean*yrsec)
@@ -218,11 +305,17 @@ module mod_chym_reservoir
     if ( k > 0 ) res_active = res(k)%active
   end function res_active
 
-  ! Outflow volume over deltat from a dam cell with storage h (m3)
+  ! Outflow volume over deltat from a dam or lake cell with storage h (m3)
   real function res_outflow(k, h, deltat) result(dm)
     implicit none
     integer, intent(in) :: k
     real, intent(in) :: h, deltat
+    real(8) :: s
+    if ( res(k)%lake ) then
+      s = max(real(h,8), 0.0d0)
+      dm = real(min(res(k)%klak*s*(s/res(k)%smax)**1.5d0*deltat, s))
+      return
+    end if
     dm = real(min(res(k)%release*deltat, real(h,8)))
     ! spill whatever exceeds the capacity after the release
     if ( h - dm > res(k)%cap ) dm = real(h - res(k)%cap)
@@ -239,6 +332,7 @@ module mod_chym_reservoir
     logical, intent(in) :: owned
     real(8) :: fill, loss
     fill = min(max(real(h,8)/res(k)%cap,0.0d0),1.0d0)
+    if ( res(k)%lake ) fill = 1.0d0   ! the lake surface hardly changes
     loss = (res(k)%surf*fill*res(k)%evap*evw(imon)*12.0d0/yrsec + &
             res(k)%use) * deltat
     loss = min(loss, real(h,8))
@@ -276,6 +370,7 @@ module mod_chym_reservoir
         res(k)%iprev = res(k)%vin / dtin
         res(k)%imean = res(k)%imean + &
                        (res(k)%iprev - res(k)%imean) * dtin / yrsec
+        if ( res(k)%lake ) cycle        ! outflow from the storage
         if ( month == res(k)%opmon .and. day == 1 ) then
           res(k)%kfac = res(k)%store / (alpha*res(k)%cap)
         end if
@@ -299,8 +394,8 @@ module mod_chym_reservoir
     integer, intent(in) :: lun
     character(len=*), intent(in) :: now
     real(8), intent(in) :: dtin
-    integer :: k
-    real(8) :: s, qi, qo
+    integer :: k, l
+    real(8) :: s(2), qi(2), qo(2)
     if ( nres == 0 ) return
     s = 0.0d0 ; qi = 0.0d0 ; qo = 0.0d0
     do k = 1, nres
@@ -310,16 +405,20 @@ module mod_chym_reservoir
           res(k)%name, res(k)%store*1.0d-9, res(k)%vin/dtin, &
           res(k)%vout/dtin, res(k)%vloss/dtin, res(k)%imean, res(k)%kfac
       end if
-      s = s + res(k)%store
-      qi = qi + res(k)%vin/dtin
-      qo = qo + res(k)%vout/dtin
+      l = merge(2, 1, res(k)%lake)
+      s(l) = s(l) + res(k)%store
+      qi(l) = qi(l) + res(k)%vin/dtin
+      qo(l) = qo(l) + res(k)%vout/dtin
       res(k)%vin = 0.0d0
       res(k)%vout = 0.0d0
       res(k)%vloss = 0.0d0
     end do
-    write(output_unit,'(1x,a,f10.3,a,f10.1,a,f10.1)') &
-      'CHYM - Reservoirs: storage km3', s*1.0d-9, '  inflow m3/s', qi, &
-      '  outflow m3/s', qo
+    if ( nres > nlak ) write(output_unit,'(1x,a,f10.3,a,f10.1,a,f10.1)') &
+      'CHYM - Reservoirs: storage km3', s(1)*1.0d-9, '  inflow m3/s', qi(1), &
+      '  outflow m3/s', qo(1)
+    if ( nlak > 0 ) write(output_unit,'(1x,a,f10.3,a,f10.1,a,f10.1)') &
+      'CHYM - Lakes     : storage km3', s(2)*1.0d-9, '  inflow m3/s', qi(2), &
+      '  outflow m3/s', qo(2)
   end subroutine res_report
 
   real(8) function gcdist(la1, lo1, la2, lo2)

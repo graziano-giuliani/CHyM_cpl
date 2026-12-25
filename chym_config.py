@@ -10,6 +10,7 @@ Sections read here:
   regions            regions of the river outlets, by boxes
   prescribed_rivers  rivers whose discharge to the sea is given, not routed
   reservoirs         gdw_to_reservoirs.py
+  lakes              hydrolakes_to_lakes.py
   irrigation         isimip_irrigation.py
   validation         grdc_plot.py
 The other keys (output, hydrosheds, grid, seas, barriers, ...) belong to
@@ -31,6 +32,16 @@ DEFAULTS = {
     "reservoirs": {
         "evap_mm_yr": {"default": 800.0},   # net open-water evaporation
         "opmon": {"default": 10},           # first month of the operational year
+        "exclude": {},                      # name: [lon, lat] of the outlet
+    },
+    "lakes": {
+        "min_area_km2": 20.0,               # smaller lakes are left out
+        "depth_m": 5.0,                     # active depth (WaterGAP)
+        "k_day": 0.03,                      # outflow coefficient (WaterGAP 0.01)
+        "evap_mm_yr": {"default": 0.0},     # net evaporation from the surface
+        "coastal_m": 2.0,                   # lakes this low are lagoons: left out
+        "max_fill": 2.0,                    # flow-through above this S_eq/Smax
+        "keep": [],                         # HydroLAKES names kept below coastal_m
         "exclude": {},                      # name: [lon, lat] of the outlet
     },
     "irrigation": {

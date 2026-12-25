@@ -47,8 +47,11 @@ The irrigation withdrawal is the same as in CHyM-roff: the monthly
 consumption of the file `dnirr` (made by `isimip_irrigation.py` from the
 ISIMIP irrigation ensemble, doi:10.5281/zenodo.25573177), of which the share
 `irrfrac` is taken from the rivers, within the water available in each cell.
-`dnirr = ' '` turns it off. The python tools in this directory
-(`chym_config.py`, `gdw_to_reservoirs.py`, `isimip_irrigation.py`,
+`dnirr = ' '` turns it off. The natural lakes of the table `dnlake` (made by
+`hydrolakes_to_lakes.py` from HydroLAKES) are routed as in CHyM-roff, on the
+cell of their outlet with the outflow of WaterGAP; `dnlake = ' '` turns them
+off. The python tools in this directory (`chym_config.py`,
+`gdw_to_reservoirs.py`, `hydrolakes_to_lakes.py`, `isimip_irrigation.py`,
 `isimip_ensemble.py`) are copies of those of CHyM-roff, and read the
 experiment files of its `experiments` directory.
 

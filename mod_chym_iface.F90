@@ -95,14 +95,14 @@ module mod_chym_iface
       write(output_unit, *) 'CHYM - Initialize variables'
       call read_init()
 
-      ! Reservoirs: locate the dams, fill the active ones found empty
-      ! (cold start, or a restart written without reservoirs) and set the
-      ! first release from the actual storage.
-      call res_init(dnresv, chym_year)
+      ! Reservoirs and lakes: locate the dams and lakes, fill the active
+      ! ones found empty (cold start, or a restart written without them)
+      ! and set the first release from the actual storage.
+      call res_init(dnresv, dnlake, chym_year)
       if ( nres > 0 ) then
         resadd = res_fill(h2o, resfill)
         if ( resadd > 0.0d0 ) write(output_unit,'(1x,a,f10.3,a)') &
-          'CHYM - Reservoirs initially filled with ', resadd*1.0d-9, &
+          'CHYM - Reservoirs and lakes initially filled with ', resadd*1.0d-9, &
           ' km3 (not counted in the budget)'
         if ( isread == 1 ) call res_rst_read(trim(dnini))
         call res_start(h2o)

@@ -112,6 +112,8 @@ module mod_chym_param
   ! Reservoir table (empty: no reservoirs), initial filling (fraction of
   ! capacity) of active reservoirs found empty, current model year
   character(len=256) :: dnresv = ' '
+  ! natural lake table (hydrolakes_to_lakes.py), ' ' = no lakes
+  character(len=256) :: dnlake = ' '
   ! Monthly irrigation water consumption on the CHyM grid (m3/s per cell,
   ! isimip_irrigation.py), ' ' = no irrigation
   character(len=256) :: dnirr = ' '

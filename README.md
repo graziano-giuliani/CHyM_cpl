@@ -19,6 +19,46 @@ result is expected to be the same as the parent CHyM-roff.
 
 The model needs a similar namelist as the one used for the CHyM-roff at runtime.
 
+## Mean discharge of the static file
+
+The static file must hold the long-term mean river discharge `dis`
+(m³ s⁻¹). CHyM_cpl merges the river mouths closer than `mouthsep` km into
+outlets, keeping the largest mouths, and gives the ocean the mean discharge
+of each outlet: RegESM spreads the river water on the ocean surface over a
+radius which grows with it (about 2 km for 1 m³/s, 30 km for the Po, 43 km
+for the Danube). The same field is the mean inflow of the dams and lakes of
+the tables without one.
+
+`hydro2chym.py` does not write `dis`: it comes from a simulation of
+CHyM-roff. Once for each static file (and again whenever the static file is
+made anew):
+
+1. Run CHyM-roff on the same static file with the configuration of the
+   coupled runs (the same reservoir and lake tables, irrigation and
+   `irrfrac`), forced with a runoff of several decades, for instance the
+   ERA5 runoff (`run/chymroff_era5.namelist` and `run/era5_runoff.py` of
+   CHyM-roff). Leave out the first two years, the spin-up of the
+   reservoirs.
+2. Compute the mean and add it to the static file with `mean_discharge.py`
+   (in this directory, a copy of the one of CHyM-roff; it needs only
+   netCDF4 and numpy):
+
+       python3 mean_discharge.py chym_stk.nc 'output/med_??????????.nc' \
+           chym_stk_dis.nc --first 1972 --last 2024
+
+   It writes a copy of the static file with `dis` (give the same name
+   twice to change it in place).
+3. Set `dnstt` in the namelist to the new file. At the start CHyM_cpl
+   prints the number of outlets, and RegESM the number of rivers and the
+   smallest and largest radius (`RIVERS - ... active, radius ... km`).
+
+Without `dis` CHyM_cpl prints a warning and estimates the mean discharge of
+each mouth as `qspec` (namelist, default 0.005 m³ s⁻¹ km⁻², about 160
+mm/yr, the mean of the Mediterranean and Black Sea basins) times its drained
+area. The outlets are still ranked and sized by the basin, but the radius of
+the rivers of wet or dry basins is wrong. The old `riverrad` of the namelist
+is ignored.
+
 ## Output
 
 The output has the same format as in CHyM-roff: monthly netCDF files
@@ -52,7 +92,7 @@ ISIMIP irrigation ensemble, doi:10.5281/zenodo.25573177), of which the share
 cell of their outlet with the outflow of WaterGAP; `dnlake = ' '` turns them
 off. The python tools in this directory (`chym_config.py`,
 `gdw_to_reservoirs.py`, `hydrolakes_to_lakes.py`, `isimip_irrigation.py`,
-`isimip_ensemble.py`) are copies of those of CHyM-roff, and read the
+`isimip_ensemble.py`, `mean_discharge.py`) are copies of those of CHyM-roff, and read the
 experiment files of its `experiments` directory.
 
 `iswrit` is the output interval in days. The date of the records comes from

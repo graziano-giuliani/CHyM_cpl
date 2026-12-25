@@ -1,10 +1,11 @@
 &iniparam
  model_nsteps = 300,
  efficiency = 1.0,
- riverrad = 50.0,
  hillslope_k = 1.5,       ! days: residence time of the hillslope store
                           ! (0 = runoff straight into the rivers)
- mouthsep = 25.0,
+ mouthsep = 25.0,         ! km: mouths closer than this are merged
+ qspec = 0.005,           ! m3/s/km2: outlet discharge from the drained
+                          ! area, only if the static file has no dis
  resfill = 0.5,
  irrfrac = 0.75,          ! share of the irrigation consumption taken from
                           ! the rivers (the rest is groundwater, not routed)

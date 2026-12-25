@@ -56,7 +56,7 @@ module mod_chym_io
     integer :: lun
 
     namelist /iniparam/ model_nsteps, efficiency, irrfrac, &
-            riverrad, mouthsep, resfill, hillslope_k
+            riverrad, qspec, mouthsep, resfill, hillslope_k
     namelist /inputparam/ isread, iswrit, nstep, &
             dnres, dnini, dnout, dnstt, dnresv, dnlake, dnirr
     namelist /timeparam/ sdate, edate, calendar
@@ -70,6 +70,7 @@ module mod_chym_io
     efficiency = 1.0
     irrfrac = 1.0
     mouthsep = 25.0
+    qspec = 0.005
 
     open(newunit=lun, file=ifile, status='old', &
          action='read', iostat=iretval)
@@ -210,11 +211,18 @@ module mod_chym_io
     call nio_check(nf90_inq_varid(ncid, 'alf', varid),__LINE__)
     call nio_check(nf90_get_var(ncid, varid, alfa),__LINE__)
     istat = nf90_inq_varid(ncid, 'dis', varid)
-    if ( istat == nf90_noerr ) then 
+    if ( istat == nf90_noerr ) then
       call nio_check(nf90_get_var(ncid, varid, omdis),__LINE__)
+      where ( omdis > 1.0e10 .or. omdis < 0.0 ) omdis = 0.0
       has_omdis = .true.
     else
-      omdis = riverrad
+      ! No mean discharge in the static file: estimated from the area
+      ! drained at the cell outlet, so that the outlets are still ranked
+      ! and weighted by size (see mean_discharge.py of CHyM-roff to add it)
+      omdis = qspec * (chym_drai + chym_area)
+      write(output_unit,'(1x,a,f7.4,a)') 'CHYM - No dis in the static '// &
+        'file: mean discharge of the outlets = ', qspec, &
+        ' m3/s per km2 of drained area'
     end if
     call nio_check(nf90_close(ncid),__LINE__)
 

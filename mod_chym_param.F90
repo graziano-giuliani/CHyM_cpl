@@ -214,7 +214,11 @@ module mod_chym_param
   ! Share of the irrigation consumption taken from the rivers (the rest
   ! comes from the groundwater, not represented)
   real :: irrfrac = 1.0
-  real :: riverrad !! River radius for Ocean Model (or dis in stk)
+  ! Obsolete (was the constant outlet weight without dis): read, ignored
+  real :: riverrad
+  ! Mean specific discharge (m3/s per km2 of drained area), used for the
+  ! outlets only if the static file has no mean discharge dis
+  real :: qspec = 0.005
   ! Minimum distance (km) between the river outlets passed to the ocean.
   ! Mouths closer than this are aggregated into the largest one nearby.
   real :: mouthsep

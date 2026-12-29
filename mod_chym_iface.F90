@@ -15,6 +15,12 @@ module mod_chym_iface
 
   logical :: model_standalone
 
+  ! State of the last step done (step, and its end as YYYYMMDDHH) and
+  ! date of the last restart written, for the restart at the end
+  integer :: last_step = 0
+  integer :: last_date = 0
+  integer :: rst_date = 0
+
   private
 
 !-----------------------------------------------------------------------
@@ -113,13 +119,8 @@ module mod_chym_iface
 !-----------------------------------------------------------------------
 
       write(output_unit, *) 'CHYM - Initialize output files'
-      if (iswrit /= 0) then
-        call chym_out_init()
-        call chym_rst_init()
-        ! the state of the release rule of the dams
-        if ( nres > 0 ) call res_rst_def(chymrst%ncid, chymrst%dimid(3), &
-                                         res_rst_vid)
-      end if
+      ! the restart files are created when written (write_restart)
+      if (iswrit /= 0) call chym_out_init()
 
     end subroutine chym_init
 
@@ -154,7 +155,7 @@ module mod_chym_iface
       ! it the year starts from sdate and advances on each 1 January)
       integer, intent(in), optional :: iyear
 
-      integer :: istep, y, m, d
+      integer :: istep, y, m, d, yn, mn, dn
       integer, save :: irrkey = -1
 
 !-----------------------------------------------------------------------
@@ -197,17 +198,44 @@ module mod_chym_iface
 
         if (iswrit /= 0) then
           if (mod(istep,iswrit) == 0) then
-            call chym_rst(istep)
-            if ( nres > 0 ) call res_rst_put(chymrst%ncid, res_rst_vid, &
-                                             chymrst%nrec)
             call chym_out(y, m, d)
             write(output_unit,fmt='(1x,A,I8)') &
-                    'CHYM - Out and restart data are written', istep
+                    'CHYM - Output data are written', istep
           end if
         end if
+
+        ! the state now is the one at 00 UTC of the next day: restart
+        ! at the start of each month (and at the end, chym_finalize)
+        yn = y
+        mn = m
+        dn = d
+        call next_day(yn, mn, dn)
+        last_step = istep
+        last_date = ((yn*100+mn)*100+dn)*100
+        if ( dn == 1 ) call write_restart(last_step, last_date)
       end do
       write(output_unit, *) 'CHYM - Time integration done!!!'
     end subroutine chym_run
+
+    ! Restart for the state at 00 UTC of idate (YYYYMMDDHH), after the
+    ! step istep, in its own file dnres_YYYYMMDDHH.nc: river and
+    ! hillslope stores, and the release rule of the dams. To restart
+    ! from it, isread = 1 and dnini = that file.
+    subroutine write_restart(istep, idate)
+      implicit none
+      integer, intent(in) :: istep, idate
+      character(len=512) :: fname
+      write(fname,'(a,"_",i10.10,".nc")') trim(dnres), idate
+      call chym_rst_init(trim(fname), idate)
+      if ( nres > 0 ) call res_rst_def(chymrst%ncid, chymrst%dimid(3), &
+                                       res_rst_vid)
+      call chym_rst(istep)
+      if ( nres > 0 ) call res_rst_put(chymrst%ncid, res_rst_vid, &
+                                       chymrst%nrec)
+      call chym_rst_close()
+      rst_date = idate
+      write(output_unit,'(1x,a,a)') 'CHYM - Restart written: ', trim(fname)
+    end subroutine write_restart
 
     ! Next day in the model calendar (namelist timeparam calendar)
     subroutine next_day(y, m, d)
@@ -231,6 +259,9 @@ module mod_chym_iface
     subroutine chym_finalize()
       implicit none
       integer :: ierr
+      ! restart at the end of the run, unless just written
+      if ( last_step > 0 .and. last_date /= rst_date ) &
+        call write_restart(last_step, last_date)
       call chym_dispose( )
       if ( model_standalone ) then
         call mpi_finalize(ierr)

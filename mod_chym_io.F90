@@ -24,6 +24,7 @@ module mod_chym_io
    public :: chym_out
    public :: chym_rst_init
    public :: chym_rst
+   public :: chym_rst_close
    public :: chym_ini
    public :: chym_dispose
    public :: days_in_month
@@ -36,7 +37,6 @@ module mod_chym_io
      implicit none
      if ( outmonth > 0 ) call nio_check(nf90_close(chymout%ncid),__LINE__)
      outmonth = -1
-     call nio_check(nf90_close(chymrst%ncid),__LINE__)
    end subroutine chym_dispose
 
    subroutine read_config(ifile)
@@ -622,7 +622,9 @@ module mod_chym_io
     end select
   end function days_in_month
 
-  subroutine chym_rst_init()
+  ! Create the restart file fname, for the state at 00 UTC of idate
+  ! (YYYYMMDDHH): one file for each restart, with one record
+  subroutine chym_rst_init(fname, idate)
 
 !-----------------------------------------------------------------------
 !     Used module declarations
@@ -631,6 +633,9 @@ module mod_chym_io
     use netcdf
 
     implicit none
+
+    character(len=*), intent(in) :: fname
+    integer, intent(in) :: idate
 
 !-----------------------------------------------------------------------
 !     Local variable declarations
@@ -645,8 +650,10 @@ module mod_chym_io
     if (.not. allocated(chymrst%dimid)) allocate(chymrst%dimid(3))
     if (.not. allocated(chymrst%varid)) allocate(chymrst%varid(7))
 
-    call nio_check(nf90_create(trim(dnres), nf90_clobber, &
+    call nio_check(nf90_create(trim(fname), nf90_clobber, &
                                chymrst%ncid),__LINE__)
+    call nio_check(nf90_put_att(chymrst%ncid, nf90_global, &
+                   'restart_date', idate),__LINE__)
 
 !-----------------------------------------------------------------------
 !     Define dimensions
@@ -831,6 +838,12 @@ module mod_chym_io
     call nio_check(nf90_sync(chymrst%ncid),__LINE__)
     chymrst%nrec = ilen
   end subroutine chym_rst
+
+  subroutine chym_rst_close()
+    use netcdf
+    implicit none
+    call nio_check(nf90_close(chymrst%ncid),__LINE__)
+  end subroutine chym_rst_close
 
   subroutine chym_ini()
 

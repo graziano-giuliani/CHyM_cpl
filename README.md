@@ -7,7 +7,7 @@ identical to the model available in stand-alone version in [CHyM-roff](https://g
 The difference is the removal of the MPI parallelization code, the absence
 of any pre processing program, the lack of input data part (coming in from the
 [RegESM](https://github.com/graziano-giuliani/RegESM) coupling) and the
-simpler output (no maximum discharge file, restart appended to one file).
+simpler output (no maximum discharge file, monthly restart files).
 
 The eventually binary created program is just a placeholder to verify in debug
 all is correctly working. The model can actually work ONLY in the coupled
@@ -97,8 +97,14 @@ experiment files of its `experiments` directory.
 
 `iswrit` is the output interval in days. The date of the records comes from
 the RegESM clock (the year is passed to `chym_run`); stand-alone, the year
-starts from `sdate` and the calendar is the one of `&timeparam`. The restart
-records are still appended to the single file `dnres`.
+starts from `sdate` and the calendar is the one of `&timeparam`.
+
+Restarts are written, whatever `iswrit`, at the start of each month and at
+the end of the run, each in its own file `<dnres>_YYYYMMDDHH.nc`, named after
+the date of the state it holds (00 UTC, as the RegCM `SAV` files): with
+`dnres = 'chym_med_output/chym_rst'` the run from 1979-08-01 writes
+`chym_rst_1979090100.nc`, `chym_rst_1979100100.nc`, ... To continue a run,
+set `isread = 1` and `dnini` to the file of the restart date.
 
 The Makefile in this directory is the same used on the ICTP MED-cordex target
 platform, the CINECA leonardo pre-exascale system.

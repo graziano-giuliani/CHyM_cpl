@@ -15,22 +15,23 @@
  isread = 0,
  iswrit = 1,
  nstep = 5500,
- dnini = 'chym_rst_loop0.nc',
- dnout = 'chym_dis_001.nc',
- dnres = 'chym_rst_001.nc',
- dnstt = 'chym_stk.nc',
- dnresv = 'reservoirs.txt',   ! ' ' = no reservoirs
- dnlake = ' ',          ! natural lake table (hydrolakes_to_lakes.py),
-                       ! ' ' = no lakes
- dnirr = ' ',          ! irrigation consumption (isimip_irrigation.py),
-                       ! ' ' = no irrigation
+ dnini = 'chym_med_input/chym_rst_initial.nc', ! restart read if isread = 1
+ dnout = 'chym_med_output/chym_dis',
+ dnres = 'chym_med_output/chym_rst', ! restarts chym_rst_YYYYMMDDHH.nc,
+                                     ! monthly and at the end of the run
+ dnstt = 'chym_med_input/chym_stk_dis.nc',
+ dnresv = 'chym_med_input/reservoirs.txt',   ! ' ' = no reservoirs
+ dnlake = 'chym_med_input/lakes.txt',        ! natural lake table
+                       ! (hydrolakes_to_lakes.py), ' ' = no lakes
+ dnirr = 'chym_med_input/irrigation_isimip3a_med005.nc', ! irrigation
+                       ! consumption (isimip_irrigation.py), ' ' = no irrigation
 /
 
 ! Coupled, the dates come from the RegESM clock, but the year of sdate
 ! still selects the reservoirs in operation at the start: keep it right.
 &timeparam
  sdate = 1979080100, ! Start date in YYYYMMDDHH
- edate = 1987123100, ! Start date in YYYYMMDDHH
+ edate = 1987080100, ! End date in YYYYMMDDHH
  calendar = 'gregorian',
 /
 

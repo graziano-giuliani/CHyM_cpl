@@ -85,9 +85,11 @@ module mod_chym_reservoir
 
   public :: res_init, res_fill, res_active, res_outflow, res_update
   public :: res_daily, res_report, res_start
-  public :: res_rst_def, res_rst_put, res_rst_read
+  public :: res_rst_def, res_rst_put, res_rst_read, res_unbuilt
   ! restart variables of the reservoir state (-1: none)
   integer, public :: res_rst_vid(6) = -1
+  ! year of the restart read by res_rst_read (-huge: none or unknown)
+  integer :: rst_year = -huge(1)
 
   contains
 
@@ -499,7 +501,7 @@ module mod_chym_reservoir
     use netcdf
     implicit none
     character(len=*), intent(in) :: fname
-    integer :: ncid, did, vid, n, nt, k, m, ifound, ngot
+    integer :: ncid, did, vid, n, nt, k, m, ifound, ngot, rdate
     integer, allocatable :: ci(:), cj(:)
     real(8), allocatable :: st(:,:)
     character(len=11), parameter :: names(4) = &
@@ -507,6 +509,8 @@ module mod_chym_reservoir
     if ( nres == 0 ) return
     ngot = 0
     call rck(nf90_open(fname, nf90_nowrite, ncid))
+    if ( nf90_get_att(ncid, nf90_global, 'restart_date', &
+                      rdate) == nf90_noerr ) rst_year = rdate / 1000000
     if ( nf90_inq_dimid(ncid, 'reservoir', did) == nf90_noerr ) then
       call rck(nf90_inquire_dimension(ncid, did, len=n))
       call rck(nf90_inq_dimid(ncid, 'time', did))
@@ -541,6 +545,58 @@ module mod_chym_reservoir
       'CHYM - Reservoir state restored for', ngot, ' of', &
       count(res(:)%ic >= 0), ' dams'
   end subroutine res_rst_read
+
+  ! A run started from the state of a later date (restart_date in a year
+  ! after the first year of a dam that is not yet active now): the dam
+  ! cell holds the water of a reservoir that does not exist yet, which
+  ! would drain as a flood down the river. Give the cell the storage and
+  ! discharge of the first cell downstream that holds no dam or lake (a
+  ! plain river cell). Call after res_rst_read. Restarts of the same run
+  ! (restart year before year0) are not changed. Returns the volume
+  ! removed (m3, not counted in the budget).
+  real(8) function res_unbuilt(h, q) result(removed)
+    implicit none
+    real, intent(inout) :: h(:,:), q(:,:)
+    integer :: k, i, j, ii, jj, idir, n
+    logical :: found
+    removed = 0.0d0
+    do k = 1, nres
+      if ( res(k)%ic < 0 .or. res(k)%lake .or. res(k)%active ) cycle
+      if ( rst_year < res(k)%year0 ) cycle
+      i = res(k)%ic
+      j = res(k)%jc
+      found = .false.
+      do n = 1, size(h,1)*size(h,2)
+        idir = fmap(i,j)
+        if ( idir < 1 .or. idir > 8 ) exit
+        ii = i + ir(idir)
+        jj = j + jr(idir)
+        if ( ii < 1 .or. ii > size(h,1) .or. jj < 1 .or. jj > size(h,2) ) exit
+        if ( luse(ii,jj) == ocean ) exit
+        i = ii
+        j = jj
+        if ( resid(i,j) == 0 ) then
+          found = .true.
+          exit
+        end if
+      end do
+      if ( .not. found ) then
+        write(output_unit,'(1x,a,a,a)') 'CHYM - Reservoir ', &
+          trim(res(k)%name), ': not yet built, no plain river cell '// &
+          'downstream: storage of the restart kept'
+        cycle
+      end if
+      if ( h(res(k)%ic,res(k)%jc) > h(i,j) ) then
+        removed = removed + h(res(k)%ic,res(k)%jc) - h(i,j)
+        write(output_unit,'(1x,a,a,a,i5,a,f8.3,a,f8.3,a)') 'CHYM - Reservoir ', &
+          trim(res(k)%name), ' not built before ', res(k)%year0, &
+          ': storage of the restart ', h(res(k)%ic,res(k)%jc)*1.0e-9, &
+          ' km3 set to the river value ', h(i,j)*1.0e-9, ' km3'
+        h(res(k)%ic,res(k)%jc) = h(i,j)
+        q(res(k)%ic,res(k)%jc) = q(i,j)
+      end if
+    end do
+  end function res_unbuilt
 
   subroutine rck(status)
     use netcdf

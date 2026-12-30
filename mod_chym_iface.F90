@@ -39,7 +39,7 @@ module mod_chym_iface
       integer, intent(in), optional :: mpiCommunicator
       integer :: iprov, ierr, irank, nproc
       character(len=256) :: namelistfile
-      real(8) :: resadd
+      real(8) :: resadd, resdel
 
 !-----------------------------------------------------------------------
 !     Read configuration parameters
@@ -110,7 +110,14 @@ module mod_chym_iface
         if ( resadd > 0.0d0 ) write(output_unit,'(1x,a,f10.3,a)') &
           'CHYM - Reservoirs and lakes initially filled with ', resadd*1.0d-9, &
           ' km3 (not counted in the budget)'
-        if ( isread == 1 ) call res_rst_read(trim(dnini))
+        if ( isread == 1 ) then
+          call res_rst_read(trim(dnini))
+          ! state of a later date: empty the dams not built yet
+          resdel = res_unbuilt(h2o, port)
+          if ( resdel > 0.0d0 ) write(output_unit,'(1x,a,f10.3,a)') &
+            'CHYM - Dams not yet built emptied of ', resdel*1.0d-9, &
+            ' km3 (not counted in the budget)'
+        end if
         call res_start(h2o)
       end if
 
